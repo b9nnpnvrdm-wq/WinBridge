@@ -73,7 +73,7 @@ jobs:
 
   swift-tests:
     name: Test the Apple Silicon launcher and updater build
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
