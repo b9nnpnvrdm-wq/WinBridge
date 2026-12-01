@@ -20,6 +20,7 @@ cleanup() {
 trap cleanup EXIT
 
 python3 - "$wine" <<'PYTHON'
+import os
 import subprocess
 import sys
 import time
@@ -29,10 +30,14 @@ wine = sys.argv[1]
 server = Path(wine).with_name("wineserver")
 assert subprocess.check_output([wine, "--version"], text=True).strip() == "wine-11.0"
 
-def run_command(path, marker):
+def run_command(path, marker, *, verify_rosetta=False):
     start = time.monotonic()
-    output = subprocess.check_output([wine, path, "/d", "/c", f"echo {marker}"], text=True)
-    assert output.strip() == marker, output
+    env = dict(os.environ, WINEDEBUG="-all,+wow") if verify_rosetta else None
+    result = subprocess.run([wine, path, "/d", "/c", f"echo {marker}"],
+                            check=True, capture_output=True, text=True, env=env)
+    assert result.stdout.strip() == marker, result.stdout
+    if verify_rosetta:
+        assert "Using the Rosetta 2 WoW64 transition workaround" in result.stderr, result.stderr
     elapsed = time.monotonic() - start
     print(f"{marker} ({elapsed:.2f} s)", flush=True)
 
@@ -42,9 +47,34 @@ try:
     time.sleep(6)
     assert watcher.poll() is None, "Wine server exited during the idle launch window"
     run_command(r"C:\windows\system32\cmd.exe", "WINBRIDGE_X64_WARM_PREFIX")
-    run_command(r"C:\windows\syswow64\cmd.exe", "WINBRIDGE_X86_WARM_PREFIX")
+    run_command(r"C:\windows\syswow64\cmd.exe", "WINBRIDGE_X86_WARM_PREFIX", verify_rosetta=True)
 finally:
     if watcher.poll() is None:
         watcher.terminate()
     watcher.wait()
 PYTHON
+
+name='WinBridge Café Probe.exe'
+cp "$WINEPREFIX/drive_c/windows/system32/notepad.exe" "$work/$name"
+"$wine" "$work/$name" >"$work/gui.log" 2>&1 &
+gui=$!
+xcrun swift - "$gui" "$name" <<'SWIFT'
+import AppKit
+import Foundation
+
+let pid = Int32(CommandLine.arguments[1])!
+let expected = CommandLine.arguments[2]
+var observed: String?
+for _ in 0..<40 {
+    if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular {
+        observed = app.localizedName
+        if observed == expected {
+            print("Observed registered Windows application name \(expected)")
+            exit(0)
+        }
+    }
+    Thread.sleep(forTimeInterval: 0.5)
+}
+fputs("Expected \(expected) in macOS app registration, saw \(observed ?? "no foreground app")\n", stderr)
+exit(1)
+SWIFT

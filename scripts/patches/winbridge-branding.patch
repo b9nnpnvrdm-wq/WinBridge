@@ -1,4 +1,79 @@
+diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
+index 2a9dab2..2dc2766 100644
+--- a/dlls/winemac.drv/cocoa_app.m
++++ b/dlls/winemac.drv/cocoa_app.m
+@@ -24,0 +25 @@
++#include <dlfcn.h>
+@@ -115,0 +117,15 @@ static NSString* WineLocalizedString(unsigned int stringID)
++/* Update the running app registration used by the Dock and app switcher.
++ * Keep the Cocoa process and menu name available if this SPI is absent. */
++static void set_running_app_name(NSString* name)
++{
++    CFTypeRef (*get_current_asn)(void) = dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN");
++    OSStatus (*set_information)(int, CFTypeRef, CFStringRef, CFTypeRef, CFDictionaryRef) =
++        dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
++    const CFStringRef* display_name_key = dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey");
++    CFTypeRef asn;
++    const int default_session = -2;
++
++    if (get_current_asn && set_information && display_name_key && *display_name_key && (asn = get_current_asn()))
++        set_information(default_session, asn, *display_name_key, (CFStringRef)name, NULL);
++}
++
+@@ -232,0 +249 @@ static NSString* WineLocalizedString(unsigned int stringID)
++            bundleName = [[NSProcessInfo processInfo] processName];
+@@ -233,0 +251 @@ static NSString* WineLocalizedString(unsigned int stringID)
++            set_running_app_name(bundleName);
+@@ -247,2 +265 @@ static NSString* WineLocalizedString(unsigned int stringID)
+-            submenu = [[[NSMenu alloc] initWithTitle:WineLocalizedString(STRING_MENU_WINE)] autorelease];
+-            bundleName = [[NSBundle mainBundle] objectForInfoDictionaryKey:(NSString*)kCFBundleNameKey];
++            submenu = [[[NSMenu alloc] initWithTitle:bundleName] autorelease];
+@@ -274 +291 @@ static NSString* WineLocalizedString(unsigned int stringID)
+-            [item setTitle:WineLocalizedString(STRING_MENU_WINE)];
++            [item setTitle:bundleName];
+diff --git a/dlls/winemac.drv/cocoa_main.m b/dlls/winemac.drv/cocoa_main.m
+index 8c9507a..f182205 100644
+--- a/dlls/winemac.drv/cocoa_main.m
++++ b/dlls/winemac.drv/cocoa_main.m
+@@ -41,0 +42 @@ struct cocoa_app_startup_info {
++    CFStringRef         name;
+@@ -70,0 +72 @@ static void run_cocoa_app(void* info)
++        [[NSProcessInfo processInfo] setProcessName:(NSString*)startup_info->name];
+@@ -111 +113 @@ static void run_cocoa_app(void* info)
+-int macdrv_start_cocoa_app(unsigned long long tickcount)
++int macdrv_start_cocoa_app(unsigned long long tickcount, CFStringRef name)
+@@ -130,0 +133 @@ int macdrv_start_cocoa_app(unsigned long long tickcount)
++    startup_info.name = name;
+diff --git a/dlls/winemac.drv/macdrv_cocoa.h b/dlls/winemac.drv/macdrv_cocoa.h
+index 6a6b697..63e77b7 100644
+--- a/dlls/winemac.drv/macdrv_cocoa.h
++++ b/dlls/winemac.drv/macdrv_cocoa.h
+@@ -202 +202 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
+-extern int macdrv_start_cocoa_app(unsigned long long tickcount);
++extern int macdrv_start_cocoa_app(unsigned long long tickcount, CFStringRef name);
+diff --git a/dlls/winemac.drv/macdrv_main.c b/dlls/winemac.drv/macdrv_main.c
+index ed91383..7b75bb0 100644
+--- a/dlls/winemac.drv/macdrv_main.c
++++ b/dlls/winemac.drv/macdrv_main.c
+@@ -428,0 +429,4 @@ static NTSTATUS macdrv_init(void *arg)
++    const WCHAR *filename = NtCurrentTeb()->Peb->ProcessParameters->ImagePathName.Buffer;
++    const WCHAR *separator;
++    CFStringRef name = NULL;
++    int cocoa_status;
+@@ -444 +448,10 @@ static NTSTATUS macdrv_init(void *arg)
+-    if (macdrv_start_cocoa_app(NtGetTickCount()))
++    if (filename)
++    {
++        if ((separator = wcsrchr(filename, '/'))) filename = separator + 1;
++        if ((separator = wcsrchr(filename, '\\'))) filename = separator + 1;
++        if (*filename) name = CFStringCreateWithCharacters(NULL, (const UniChar *)filename, wcslen(filename));
++    }
++    cocoa_status = macdrv_start_cocoa_app(NtGetTickCount(), name ? name : CFSTR("WinBridge"));
++    if (name) CFRelease(name);
++
++    if (cocoa_status)
 diff --git a/loader/wine_info.plist.in b/loader/wine_info.plist.in
+index 6495b8f..81b47f0 100644
 --- a/loader/wine_info.plist.in
 +++ b/loader/wine_info.plist.in
 @@ -12 +12 @@
@@ -7,38 +82,29 @@ diff --git a/loader/wine_info.plist.in b/loader/wine_info.plist.in
 @@ -16 +16 @@
 -    <string>Wine</string>
 +    <string>WinBridge</string>
-diff --git a/dlls/winemac.drv/cocoa_app.m b/dlls/winemac.drv/cocoa_app.m
---- a/dlls/winemac.drv/cocoa_app.m
-+++ b/dlls/winemac.drv/cocoa_app.m
-@@ -247 +246,0 @@
--            submenu = [[[NSMenu alloc] initWithTitle:WineLocalizedString(STRING_MENU_WINE)] autorelease];
-@@ -248,0 +248,2 @@
-+            if (![bundleName length]) bundleName = @"WinBridge";
-+            submenu = [[[NSMenu alloc] initWithTitle:bundleName] autorelease];
-@@ -274 +275 @@
--            [item setTitle:WineLocalizedString(STRING_MENU_WINE)];
-+            [item setTitle:bundleName];
 diff --git a/programs/wineboot/wineboot.rc b/programs/wineboot/wineboot.rc
+index 1b70c1f..3f70b94 100644
 --- a/programs/wineboot/wineboot.rc
 +++ b/programs/wineboot/wineboot.rc
-@@ -41 +41 @@
+@@ -41 +41 @@ STYLE DS_MODALFRAME | DS_NOIDLEMSG | DS_CENTER | WS_POPUP | WS_DISABLED
 -CAPTION "Wine"
 +CAPTION "WinBridge"
-@@ -45 +45 @@
+@@ -45 +45 @@ BEGIN
 -    LTEXT "The Wine configuration in %s is being updated, please wait...",
 +    LTEXT "WinBridge is updating the Windows environment in %s. Please wait.",
 diff --git a/programs/winedbg/winedbg.rc b/programs/winedbg/winedbg.rc
+index 6f2f7d1..6a10695 100644
 --- a/programs/winedbg/winedbg.rc
 +++ b/programs/winedbg/winedbg.rc
-@@ -37 +37 @@
+@@ -37 +37 @@ BEGIN
 -    IDS_AUTO_CAPTION     "Program Error"
 +    IDS_AUTO_CAPTION     "WinBridge App Error"
-@@ -50 +50 @@
+@@ -50 +50 @@ EXSTYLE WS_EX_TOPMOST
 -CAPTION "Program Error"
 +CAPTION "WinBridge App Error"
-@@ -57 +57 @@
+@@ -57 +57 @@ BEGIN
 -    CONTROL         "This can be caused by a problem in the program or a deficiency in Wine. \
 +    CONTROL         "This can be caused by a problem in the program or a compatibility issue in WinBridge. \
-@@ -67 +67 @@
+@@ -67 +67 @@ STYLE DS_SETFONT | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFR
 -CAPTION "Program Error Details"
 +CAPTION "WinBridge App Error Details"

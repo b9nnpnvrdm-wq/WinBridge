@@ -32,8 +32,17 @@ been established for the built-in engine.
 WinBridge bundles the Wine Mono 10.4.1 shared runtime expected by Wine 11.0.
 It is stored under `share/wine/mono` in the engine and is available offline
 to prefixes. The release carries the corresponding upstream source.
-The WinBridge build uses its own name for the macOS application menu and
-the runtime's primary environment update and error dialogs. Wine and Wine
-Mono remain credited in the included notices and source archives.
+The bundled driver uses the Windows executable filename for the macOS
+application menu and updates the running application's Dock name when
+macOS exposes the necessary LaunchServices interface. WinBridge brands the
+engine's environment update and error dialogs. The launcher keeps Wine's
+warnings and errors in the logs and suppresses routine FIXME messages by
+default. A caller can set `WINEDEBUG` to choose its own diagnostic output.
+
+The bundled engine includes CodeWeavers' Rosetta WoW64 transition workaround
+(CW HACK 20760), ported to Wine 11.0 from the LGPL Wine changes in
+[Wiage](https://github.com/dttdrv/wiage/commit/3f52c197d9fc9569a09d224b861e3010b397cb03).
+This targets the 32-bit transition faults reproduced during Steam's updater.
+The corresponding Wine source archive carries the patch.
 
 [Wine Mono 10.4.1 source and releases](https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-10.4.1)

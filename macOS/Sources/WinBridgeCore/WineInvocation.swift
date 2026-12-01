@@ -11,7 +11,10 @@ public struct WineInvocation {
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = directory
-        process.environment = environment
+        var runtimeEnvironment = environment
+        // Leave errors and warnings visible without writing Wine's routine FIXME messages.
+        if runtimeEnvironment["WINEDEBUG"] == nil { runtimeEnvironment["WINEDEBUG"] = "fixme-all" }
+        process.environment = runtimeEnvironment
         return process
     }
 
