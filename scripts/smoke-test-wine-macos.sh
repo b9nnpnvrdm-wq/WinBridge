@@ -23,6 +23,7 @@ python3 - "$wine" <<'PYTHON'
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -33,11 +34,18 @@ assert subprocess.check_output([wine, "--version"], text=True).strip() == "wine-
 def run_command(path, marker, *, verify_rosetta=False):
     start = time.monotonic()
     env = dict(os.environ, WINEDEBUG="-all,+wow") if verify_rosetta else None
-    result = subprocess.run([wine, path, "/d", "/c", f"echo {marker}"],
-                            check=True, capture_output=True, text=True, env=env)
-    assert result.stdout.strip() == marker, result.stdout
+    # Background Wine processes can keep pipe writers open until the server
+    # goes idle. Capture files let us time the requested command itself.
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        subprocess.run([wine, path, "/d", "/c", f"echo {marker}"],
+                       check=True, stdout=stdout, stderr=stderr, env=env)
+        stdout.seek(0)
+        stderr.seek(0)
+        output = stdout.read().decode(errors="replace")
+        diagnostics = stderr.read().decode(errors="replace")
+    assert output.strip() == marker, output
     if verify_rosetta:
-        assert "Using the Rosetta 2 WoW64 transition workaround" in result.stderr, result.stderr
+        assert "Using the Rosetta 2 WoW64 transition workaround" in diagnostics, diagnostics
     elapsed = time.monotonic() - start
     print(f"{marker} ({elapsed:.2f} s)", flush=True)
 
