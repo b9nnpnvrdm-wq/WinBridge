@@ -84,7 +84,7 @@ jobs:
 
   build:
     name: Build and test Apple Silicon app
-    runs-on: macos-15
+    runs-on: macos-26
     needs: [wine, swift-tests, fixtures]
     timeout-minutes: 15
     steps:
