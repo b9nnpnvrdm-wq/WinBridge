@@ -1,6 +1,9 @@
 name: Diagnose Windows Steam bootstrap on macOS
 
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/steam-diagnostics.yml']
   workflow_dispatch:
     inputs:
       preview:
@@ -23,7 +26,7 @@ permissions:
 jobs:
   steam-bootstrap:
     name: Run Steam without signing in
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     defaults:
       run:
@@ -139,6 +142,10 @@ jobs:
               echo "::endgroup::"
             fi
           done
+          if [[ -f "$logs/cef_log.txt" ]]; then
+            failures=$(grep -F -c 'Exiting GPU process due to errors during initialization' "$logs/cef_log.txt" || true)
+            printf 'Browser GPU initialization shutdowns: %s\n' "$failures"
+          fi
 
           if grep -Eqi 'unable to find a valid console font|unhandled division by zero' steam.log; then
             echo "::error::Wine hit the font or debugger crash during Steam startup"
