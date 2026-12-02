@@ -9,6 +9,11 @@ on:
       preview:
         description: WinBridge preview tag (leave empty to test the newest preview)
         required: false
+      renderer:
+        description: Steam interface mode
+        type: choice
+        options: [in-process, software]
+        default: in-process
   workflow_run:
     workflows: [macOS preview and download page]
     types: [completed]
@@ -22,7 +27,7 @@ jobs:
   steam-bootstrap:
     name: Run Steam without signing in
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 12
     defaults:
       run:
         shell: bash
@@ -58,7 +63,9 @@ jobs:
           curl --fail --location --retry 2 --silent --show-error \
             https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe -o SteamSetup.exe
       - name: Install Steam and inspect startup
-        timeout-minutes: 8
+        timeout-minutes: 10
+        env:
+          RENDERER: ${{ inputs.renderer || 'in-process' }}
         run: |
           directory="$RUNNER_TEMP/steam-smoke"
           cd "$directory"
@@ -102,21 +109,36 @@ jobs:
           # environment so the compatibility flags are used on the next launch.
           "$runtime/wineserver" -k || true
           "$runtime/wineserver" -w
+          case "$RENDERER" in
+            in-process) render_flags=(-cef-in-process-gpu -cef-force-opaque-backgrounds) ;;
+            software) render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing) ;;
+            *) echo 'Unknown Steam interface mode' >&2; exit 1 ;;
+          esac
+          printf 'Testing the Steam interface with %s\n' "${render_flags[*]}"
           WINEDEBUG="$WINEDEBUG,+seh,+loaddll" \
-            "$runtime/wine" "$client" -cef-disable-gpu -cef-disable-gpu-compositing >steam.log 2>&1 &
+            "$runtime/wine" "$client" "${render_flags[@]}" >steam.log 2>&1 &
           # A fresh install can apply both the bootstrap and the 64-bit client
           # update before it starts the process that draws the sign-in window.
           helper_started=false
           for attempt in {1..54}; do
             if pgrep -fi 'steamwebhelper\.exe' >/dev/null; then
               helper_started=true
-              sleep 12
+              # The browser usually initializes its shared context before it
+              # creates the sign-in window. Give it time to get to the UI.
+              sleep 55
               break
             fi
             sleep 4
           done
           tail -65 steam.log
           logs="$(dirname "$client")/logs"
+          if [[ "$RENDERER" == in-process && -f "$logs/webhelper.txt" ]]; then
+            if grep -E -- 'commandline:.*--in-process-gpu([[:space:]]|$)' "$logs/webhelper.txt"; then
+              echo 'Steam forwarded the in-process GPU flag to its browser.'
+            else
+              echo 'Steam did not forward the in-process GPU flag to its browser.'
+            fi
+          fi
           for name in bootstrap_log.txt cef_log.txt webhelper.txt; do
             if [[ -f "$logs/$name" ]]; then
               echo "::group::$name"
@@ -161,20 +183,20 @@ jobs:
               let windows = CGWindowListCopyWindowInfo(
                   [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
               ) as? [[String: Any]] ?? []
-              let candidates = windows.compactMap { window -> (Int, CGFloat)? in
+              let candidates = windows.compactMap { window -> (Int, CGRect, String)? in
                   guard let pid = window[kCGWindowOwnerPID as String] as? Int32, pids.contains(pid),
                         let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
                         let id = window[kCGWindowNumber as String] as? Int,
                         let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                         let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
                         rect.width >= 180, rect.height >= 120 else { return nil }
-                  return (id, rect.width * rect.height)
+                  return (id, rect, window[kCGWindowName as String] as? String ?? "unknown title")
               }
-              guard let window = candidates.max(by: { $0.1 < $1.1 }) else {
+              guard let window = candidates.max(by: { $0.1.width * $0.1.height < $1.1.width * $1.1.height }) else {
                   print("No on-screen Steam window detected on this runner.")
                   exit(0)
               }
-              print("On-screen Steam window detected.")
+              print("On-screen Steam window \(window.2) at \(Int(window.1.width)) by \(Int(window.1.height)).")
               let url = FileManager.default.temporaryDirectory
                   .appendingPathComponent(UUID().uuidString).appendingPathExtension("png")
               defer { try? FileManager.default.removeItem(at: url) }
