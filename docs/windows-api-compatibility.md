@@ -52,7 +52,7 @@ also reported that Schannel support was unavailable.
 
 The Schannel check tests handshake initialization. A successful result still
 leaves peer authentication, certificate validation and a full connection to
-test. Its result cannot establish the cause of a particular Steam symptom.
+test. Diagnosing Steam requires a separate trace of its startup.
 [Microsoft Schannel credentials](https://learn.microsoft.com/windows/win32/secauthn/obtaining-schannel-credentials)
 · [Microsoft Schannel security contexts](https://learn.microsoft.com/windows/win32/secauthn/initializesecuritycontext--schannel)
 
@@ -86,6 +86,8 @@ some Win32 calls directly on Apple Silicon. The source-owned timer program
 checks `QueryPerformanceFrequency` and `QueryPerformanceCounter`, writes to
 standard output and returns a known exit code. WIE's published release is
 checksum-pinned for this test and stays outside the WinBridge app bundle.
-Steam needs features beyond this test, including networking and child
-processes. WIE's support for those APIs remains limited.
-[WIE capabilities and gaps](https://github.com/wie-project/wie/blob/main/docs/status.md)
+WIE 0.1.0 passed the timer, console output and exit-status checks on Apple
+Silicon. Steam needs features beyond this test, including networking and
+child processes. WIE's support for those APIs remains limited.
+[Recorded engine test](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/46915602074)
+· [WIE capabilities and gaps](https://github.com/wie-project/wie/blob/main/docs/status.md)
