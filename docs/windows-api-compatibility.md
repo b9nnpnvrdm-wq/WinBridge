@@ -43,6 +43,13 @@ are in this repository. The build links without the Microsoft C runtime.
 | BCrypt SHA-256 | Status and whether the digest for `abc` matches the known result. |
 | Schannel TLS 1.2 client setup | Credential and context status and whether the first token is a TLS ClientHello. The probe makes no network connection. |
 
+On Windows Server 2025 and the WinBridge 0.5.1 preview, BCrypt returned the
+same correct digest. Windows acquired Schannel credentials and returned
+`SEC_I_CONTINUE_NEEDED` with a ClientHello. WinBridge returned `0x80090305`
+(`SEC_E_SECPKG_NOT_FOUND`) while acquiring credentials. Its runtime log
+also reported that Schannel support was unavailable.
+[Recorded comparison](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/46911534106)
+
 The Schannel check tests handshake initialization. A successful result still
 leaves peer authentication, certificate validation and a full connection to
 test. Its result cannot establish the cause of a particular Steam symptom.

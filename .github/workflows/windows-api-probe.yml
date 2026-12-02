@@ -58,7 +58,7 @@ jobs:
 
   comparison:
     name: Measure and compare WinBridge on Apple Silicon
-    runs-on: macos-26
+    runs-on: macos-15
     needs: windows
     timeout-minutes: 10
     steps:
