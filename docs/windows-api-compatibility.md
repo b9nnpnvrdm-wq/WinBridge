@@ -72,3 +72,13 @@ requires matching interfaces in Wine's macOS driver. WinBridge still needs
 an execution backend for the Windows loader, process, registry and other
 system APIs. These are separate from the graphics implementation.
 [DXMT runtime requirements](https://github.com/3Shain/dxmt/wiki/Device-System-Runtime-Specifications)
+
+The workflow also evaluates [WIE](https://github.com/wie-project/wie), an
+experimental LGPL-3.0 engine that translates x86-64 Windows code and handles
+some Win32 calls directly on Apple Silicon. The source-owned timer program
+checks `QueryPerformanceFrequency` and `QueryPerformanceCounter`, writes to
+standard output and returns a known exit code. WIE's published release is
+checksum-pinned for this test and stays outside the WinBridge app bundle.
+Steam needs features beyond this test, including networking and child
+processes. WIE's support for those APIs remains limited.
+[WIE capabilities and gaps](https://github.com/wie-project/wie/blob/main/docs/status.md)

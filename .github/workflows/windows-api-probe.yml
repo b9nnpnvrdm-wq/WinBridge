@@ -36,6 +36,8 @@ jobs:
           New-Item -ItemType Directory -Path probe | Out-Null
           cmd.exe /d /c "call `"$vcvars`" && cl /nologo /std:c11 /W4 /WX /O2 /GS- /Zl /Foprobe\ /Feprobe\api-probe.exe tests\winapi\probe.c /link /nodefaultlib /entry:api_probe_entry /subsystem:console kernel32.lib bcrypt.lib secur32.lib"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmd.exe /d /c "call `"$vcvars`" && cl /nologo /std:c11 /W4 /WX /O2 /GS- /Zl /Foprobe\ /Feprobe\timer-probe.exe tests\winapi\timer.c /link /nodefaultlib /entry:timer_probe_entry /subsystem:console kernel32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result = & .\probe\api-probe.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result | Set-Content -Encoding utf8 probe\windows.json
@@ -43,6 +45,10 @@ jobs:
           $checks = $result | ConvertFrom-Json
           if ($checks.sha256_matches -ne $true -or $checks.tls_client_hello -ne $true) {
             throw 'The Windows reference did not produce the expected SHA-256 digest and TLS ClientHello.'
+          }
+          $timer = & .\probe\timer-probe.exe
+          if ($LASTEXITCODE -ne 23 -or $timer -ne 'WINBRIDGE_TIMER_OK') {
+            throw 'The Windows reference failed the timer and console check.'
           }
       - uses: actions/upload-artifact@v7
         with:
@@ -64,6 +70,7 @@ jobs:
           name: windows-api-reference
           path: probe
       - name: Compare the same probe on the bundled engine
+        shell: bash
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -89,8 +96,23 @@ jobs:
           fi
           python3 -m winbridge compare-api probe/windows.json probe/winbridge.json | tee probe/comparison.json
           cat probe/winbridge.log
+      - name: Try the timer probe on a Wine-free engine
+        shell: bash
+        run: |
+          work=$(mktemp -d "$RUNNER_TEMP/wie-probe.XXXXXX")
+          archive="$work/wie.tar.gz"
+          curl --fail --location --retry 2 --silent --show-error \
+            https://github.com/wie-project/wie/releases/download/v0.1.0/wie-0.1.0-darwin-arm64.tar.gz -o "$archive"
+          printf '%s  %s\n' 298c444b4e050dc0e2ada74b8b8e143f2da9bd21687b712197dad494e5515687 "$archive" | shasum -a 256 --check
+          tar -xzf "$archive" -C "$work" wie
+          mkdir "$work/guest-files"
+          "$work/wie" run --root "$work/guest-files" --expect-code 23 "$PWD/probe/timer-probe.exe" 2>&1 | tee probe/wie-timer.log
+          grep -F 'WINBRIDGE_TIMER_OK' probe/wie-timer.log
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: windows-api-comparison
-          path: probe/*.json
+          path: |
+            probe/*.json
+            probe/*.log
           if-no-files-found: error
