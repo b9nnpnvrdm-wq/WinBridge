@@ -1,0 +1,76 @@
+name: Publish the API diagnostics prerelease
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-api-diagnostics-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_REPO: ${{ github.repository }}
+      TEST_RUN: '46915602074'
+      TEST_COMMIT: '80e5fb189a8fe2f2903df7b79a6bb152b8b76099'
+      RELEASE_TAG: 'api-diagnostics-preview-1'
+    steps:
+      - name: Verify the Windows and Apple Silicon test run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result=$(gh api "repos/$GH_REPO/actions/runs/$TEST_RUN" --jq '.head_sha + " " + .conclusion')
+          test "$result" = "$TEST_COMMIT success"
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-api-reference
+          path: release-input/reference
+          run-id: ${{ env.TEST_RUN }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-api-comparison
+          path: release-input/comparison
+          run-id: ${{ env.TEST_RUN }}
+          github-token: ${{ github.token }}
+      - name: Package the tested probes and reports
+        run: |
+          cmp release-input/reference/windows.json release-input/comparison/windows.json
+          grep -Fxq WINBRIDGE_TIMER_OK release-input/comparison/wie-timer.log
+          mkdir -p dist/WinBridge-API-Diagnostics
+          destination=dist/WinBridge-API-Diagnostics
+          install -m 644 release-input/reference/{api-probe.exe,timer-probe.exe} "$destination/"
+          install -m 644 release-input/comparison/{windows.json,winbridge.json,comparison.json,wie-timer.log} "$destination/"
+          cat > "$destination/README.md" <<'NOTES'
+          # WinBridge API diagnostics preview 1
+
+          This developer prerelease contains the two x86-64 Windows probe programs and the results from testing on Windows and Apple Silicon. `api-probe.exe` prints JSON for SHA-256 and Schannel. `timer-probe.exe` checks the Windows timer APIs and prints a success marker. The programs are built from WinBridge source and use public Windows APIs.
+
+          WinBridge 0.5.1 matched Windows on SHA-256. Its bundled engine could not start Schannel, the Windows TLS provider. The experimental WIE engine passed the separate timer, console and exit-status checks on Apple Silicon. The WIE result covers the timer program and leaves Steam and GTA V compatibility unverified.
+
+          The current downloadable Mac app is WinBridge 0.5.1. The probes and WIE experiment are separate from the app bundle. [Download WinBridge 0.5.1 for Apple Silicon](https://github.com/b9nnpnvrdm-wq/WinBridge/releases/download/preview-b11143f18d27/WinBridge-arm64.zip)
+
+          [Test run](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/46915602074) · [Source and interoperability notes](https://github.com/b9nnpnvrdm-wq/WinBridge/blob/main/docs/windows-api-compatibility.md)
+          NOTES
+          cd dist
+          python3 -m zipfile -c WinBridge-API-Diagnostics.zip WinBridge-API-Diagnostics
+          sha256sum WinBridge-API-Diagnostics.zip > WinBridge-API-Diagnostics.zip.sha256
+      - name: Publish as a GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check WinBridge-API-Diagnostics.zip.sha256
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo 'This diagnostics prerelease already exists.'
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" WinBridge-API-Diagnostics.zip WinBridge-API-Diagnostics.zip.sha256 \
+            --target "$GITHUB_SHA" --prerelease --title 'WinBridge API diagnostics preview 1' \
+            --notes-file WinBridge-API-Diagnostics/README.md
+        working-directory: dist
