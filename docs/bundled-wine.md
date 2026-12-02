@@ -45,4 +45,12 @@ The bundled engine includes CodeWeavers' Rosetta WoW64 transition workaround
 This targets the 32-bit transition faults reproduced during Steam's updater.
 The corresponding Wine source archive carries the patch.
 
+**Use alternative Steam sign-in rendering** is an opt-in mode. Steam dropped
+its in-process GPU launch argument in the graphics diagnostic. WinBridge's
+bundled engine adds Chromium's `--in-process-gpu` switch before the main
+`steamwebhelper.exe` reads its Windows command line. The launcher asks
+Steam for an opaque background and can also request software rendering.
+The patch leaves Chromium child process arguments and Steam's file checks
+alone. [Steam graphics diagnostic](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/46925270843)
+
 [Wine Mono 10.4.1 source and releases](https://github.com/wine-mono/wine-mono/releases/tag/wine-mono-10.4.1)

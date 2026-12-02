@@ -34,6 +34,20 @@ final class SteamCommandTests: XCTestCase {
         XCTAssertEqual(install.arguments, [fixture.steam.path])
     }
 
+    func testInProcessGraphicsIsExplicitAndOnlyUsedForTheClient() throws {
+        let fixture = try makeFixture()
+        let modes: [(Bool, Bool, String?)] = [(false, true, "1"), (true, true, nil), (false, false, nil)]
+        for (installing, enabled, expected) in modes {
+            let command = try SteamCommand.make(
+                wine: fixture.wine.path, prefix: fixture.prefix.path, windowsExecutable: fixture.steam.path,
+                installing: installing, inProcessGraphics: enabled,
+                environment: ["WINBRIDGE_STEAM_IN_PROCESS_GPU": "1"]
+            )
+            XCTAssertEqual(command.environment["WINBRIDGE_STEAM_IN_PROCESS_GPU"], expected)
+            XCTAssertEqual(command.arguments.contains("-cef-force-opaque-backgrounds"), expected != nil)
+        }
+    }
+
     func testLaunchRejectsInvalidAppIDAndUninitializedPrefix() throws {
         let fixture = try makeFixture()
         XCTAssertThrowsError(try SteamCommand.make(

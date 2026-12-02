@@ -88,6 +88,7 @@ private struct SetupView: View {
     @ObservedObject var launcher: Launcher
     @ObservedObject var preferences: EnginePreferences
     @AppStorage("steamSoftwareRendering") private var steamSoftwareRendering = true
+    @AppStorage("steamInProcessGraphics") private var steamInProcessGraphics = false
 
     var body: some View {
         ScrollView {
@@ -126,6 +127,11 @@ private struct SetupView: View {
                         .textFieldStyle(.roundedBorder)
                     Toggle("Show Metal Performance HUD", isOn: $metalHUD)
                     Toggle("Use software rendering for the Steam interface", isOn: $steamSoftwareRendering)
+                    if preferences.useBundled {
+                        Toggle("Use alternative Steam sign-in rendering", isOn: $steamInProcessGraphics)
+                        Text("If Steam opens to a black window, quit Steam, enable this option, and reopen Steam.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
                     HStack {
                         Button("Quit Steam") { quitSteam() }
                             .disabled(!launcher.canQuitSteam(prefix) || resolvedSteam == nil)
@@ -133,8 +139,6 @@ private struct SetupView: View {
                             Button("Open Steam Logs") { NSWorkspace.shared.open(logs) }
                         }
                     }
-                    Text("If the Steam window is black, quit Steam, leave software rendering enabled, then reopen it.")
-                        .font(.callout).foregroundStyle(.secondary)
                     if preferences.useBundled {
                         Text("This Wine build still lacks some TLS and media features. If Steam cannot update or sign in, try a compatible external Wine build in Settings.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -195,7 +199,8 @@ private struct SetupView: View {
                 wine: preferences.engine ?? "",
                 prefix: prefix, windowsExecutable: program, installing: installing,
                 appID: appID, metalHUD: !installing && metalHUD,
-                softwareRendering: !installing && steamSoftwareRendering
+                softwareRendering: !installing && steamSoftwareRendering,
+                inProcessGraphics: preferences.useBundled && steamInProcessGraphics
             )
         }
     }

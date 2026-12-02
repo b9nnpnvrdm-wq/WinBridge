@@ -126,6 +126,23 @@ final class WindowsApplicationTests: XCTestCase {
         updater.waitUntilExit()
         XCTAssertEqual(updater.terminationStatus, 0)
         XCTAssertEqual(try execute(.run, mono: true), 0, "The repaired environment must still run the .NET program")
+
+        let browser = root.appendingPathComponent("steamwebhelper.exe")
+        let control = fixtures.appendingPathComponent("command-line.exe")
+        try FileManager.default.copyItem(at: control, to: browser)
+        func observe(_ image: URL, enabled: Bool, extra: [String] = []) throws -> Int32 {
+            let plan = try SteamCommand.make(wine: wine, prefix: testPrefix, windowsExecutable: image.path,
+                                             installing: false, inProcessGraphics: enabled)
+            let process = plan.makeProcess()
+            process.arguments = plan.arguments + extra
+            try process.run()
+            process.waitUntilExit()
+            return process.terminationStatus
+        }
+        XCTAssertEqual(try observe(browser, enabled: true), 20, "The browser must receive the graphics argument")
+        XCTAssertEqual(try observe(browser, enabled: false), 0, "The workaround must be opt-in")
+        XCTAssertEqual(try observe(browser, enabled: true, extra: ["--type=renderer"]), 0)
+        XCTAssertEqual(try observe(control, enabled: true), 0, "Other executables must retain their original arguments")
     }
 
     private func temporaryDirectory() throws -> URL {

@@ -4,6 +4,7 @@ public enum SteamCommand {
     public static func make(
         wine: String, prefix: String, windowsExecutable: String,
         installing: Bool, appID: String = "", metalHUD: Bool = false, softwareRendering: Bool = false,
+        inProcessGraphics: Bool = false,
         environment inherited: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> WineInvocation {
         let loader = try WineInvocation.loader(wine)
@@ -20,6 +21,9 @@ public enum SteamCommand {
         if !installing && softwareRendering {
             arguments += ["-cef-disable-gpu", "-cef-disable-gpu-compositing"]
         }
+        if !installing && inProcessGraphics {
+            arguments.append("-cef-force-opaque-backgrounds")
+        }
         let appID = appID.trimmingCharacters(in: .whitespacesAndNewlines)
         if !installing && !appID.isEmpty {
             guard appID.utf8.count <= 10,
@@ -31,6 +35,7 @@ public enum SteamCommand {
         }
         var environment = inherited
         environment["WINEPREFIX"] = prefix.path
+        environment["WINBRIDGE_STEAM_IN_PROCESS_GPU"] = !installing && inProcessGraphics ? "1" : nil
         if metalHUD { environment["MTL_HUD_ENABLED"] = "1" }
         return WineInvocation(
             executable: loader, arguments: arguments,

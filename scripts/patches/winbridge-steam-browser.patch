@@ -1,0 +1,44 @@
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index c5c3493..5f04a02 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -45,0 +46 @@ WINE_DECLARE_DEBUG_CHANNEL(imports);
++WINE_DECLARE_DEBUG_CHANNEL(winbridge);
+@@ -4403,0 +4405,35 @@ static void release_address_space(void)
++/* Steam may drop -cef-in-process-gpu when launching its Windows browser.
++ * The optional WinBridge mode supplies the Chromium flag to the browser
++ * process before programs can read or cache the Windows command line. */
++static void configure_winbridge_steam_browser( PEB *peb )
++{
++    static const WCHAR gpu_option[] = L" --in-process-gpu";
++    UNICODE_STRING key = RTL_CONSTANT_STRING( L"WINBRIDGE_STEAM_IN_PROCESS_GPU" );
++    WCHAR enabled[2];
++    UNICODE_STRING value = {0, sizeof(enabled), enabled};
++    RTL_USER_PROCESS_PARAMETERS *params = peb->ProcessParameters;
++    const WCHAR *filename = params->ImagePathName.Buffer;
++    UNICODE_STRING *command = &params->CommandLine;
++    const WCHAR *separator;
++    WCHAR *buffer;
++
++    if (!filename || !command->Buffer) return;
++    if ((separator = wcsrchr( filename, '/' ))) filename = separator + 1;
++    if ((separator = wcsrchr( filename, '\\' ))) filename = separator + 1;
++    if (wcsicmp( filename, L"steamwebhelper.exe" )) return;
++    if (RtlQueryEnvironmentVariable_U( NULL, &key, &value ) ||
++        value.Length != sizeof(WCHAR) || enabled[0] != '1') return;
++
++    /* Chromium child processes keep Steam's original command line. */
++    if (wcsstr( command->Buffer, L" --type=" ) ||
++        wcsstr( command->Buffer, L" \"--type=" ) ||
++        wcsstr( command->Buffer, gpu_option )) return;
++    if (command->Length > 0xfffe - sizeof(gpu_option)) return;
++    if (!(buffer = RtlAllocateHeap( peb->ProcessHeap, 0, command->Length + sizeof(gpu_option) ))) return;
++
++    memcpy( buffer, command->Buffer, command->Length );
++    memcpy( buffer + command->Length / sizeof(WCHAR), gpu_option, sizeof(gpu_option) );
++    RtlInitUnicodeString( command, buffer );
++    TRACE_(winbridge)( "Steam web helper uses the in-process GPU command line.\n" );
++}
++
+@@ -4450,0 +4487 @@ void loader_init( CONTEXT *context, void **entry )
++        configure_winbridge_steam_browser( peb );

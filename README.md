@@ -82,6 +82,7 @@ graphics backend comparison, and frame-time analysis.
 For Steam update errors, use **Quit Steam**, then **Repair Steam Environment**
 in the Steam tab before opening the client again. Repair runs the engine's
 configuration update in place after saving its existing Windows registry files.
-For a black Steam window, keep **Use software rendering for the Steam
-interface** enabled and quit/reopen Steam so the client receives the new flags.
+For a black Steam sign-in window, quit Steam, enable **Use alternative Steam
+sign-in rendering** with the built-in engine, and reopen Steam. Keep **Use
+software rendering for the Steam interface** enabled for this test.
 **Open Steam Logs** shows the client-side bootstrap and browser logs.
