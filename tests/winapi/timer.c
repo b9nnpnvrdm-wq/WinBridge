@@ -15,5 +15,5 @@ void timer_probe_entry(void)
         written != sizeof(result) - 1)
         ExitProcess(3);
 
-    ExitProcess(23);
+    ExitProcess(0);
 }
