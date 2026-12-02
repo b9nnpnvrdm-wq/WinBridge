@@ -1,0 +1,96 @@
+name: Compare Windows APIs with WinBridge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-api-probe.yml'
+      - 'tests/winapi/**'
+      - 'winbridge/api_probe.py'
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: WinBridge preview tag to test
+        required: true
+        default: preview-b11143f18d27
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Measure the Windows reference
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Compile and run the API probe
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'The Windows C compiler is unavailable.' }
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          New-Item -ItemType Directory -Path probe | Out-Null
+          cmd.exe /d /c "call `"$vcvars`" && cl /nologo /std:c11 /W4 /WX /O2 /GS- /Zl /Foprobe\ /Feprobe\api-probe.exe tests\winapi\probe.c /link /nodefaultlib /entry:api_probe_entry /subsystem:console kernel32.lib bcrypt.lib secur32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = & .\probe\api-probe.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result | Set-Content -Encoding utf8 probe\windows.json
+          $result
+          $checks = $result | ConvertFrom-Json
+          if ($checks.sha256_matches -ne $true -or $checks.tls_client_hello -ne $true) {
+            throw 'The Windows reference did not produce the expected SHA-256 digest and TLS ClientHello.'
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-api-reference
+          path: probe/
+          if-no-files-found: error
+
+  comparison:
+    name: Measure and compare WinBridge on Apple Silicon
+    runs-on: macos-26
+    needs: windows
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-api-reference
+          path: probe
+      - name: Compare the same probe on the bundled engine
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ inputs.preview || 'preview-b11143f18d27' }}
+        run: |
+          [[ "$PREVIEW" =~ ^preview-[a-f0-9]{12}$ ]]
+          root="$PWD"
+          work=$(mktemp -d "$RUNNER_TEMP/win-api.XXXXXX")
+          gh release download "$PREVIEW" --dir "$work" --pattern 'WinBridge-arm64.zip*'
+          cd "$work"
+          shasum -a 256 -c WinBridge-arm64.zip.sha256
+          ditto -x -k WinBridge-arm64.zip .
+          cd "$root"
+
+          runtime="$work/WinBridge.app/Contents/SharedSupport/Wine/bin"
+          export WINEPREFIX="$work/prefix"
+          export WINEDEBUG='-all,err+secur32,err+schannel'
+          export WINEDLLOVERRIDES='mscoree,mshtml='
+          trap '"$runtime/wineserver" -k || true' EXIT
+          if ! "$runtime/wine" "$root/probe/api-probe.exe" >probe/winbridge.json 2>probe/winbridge.log; then
+            cat probe/winbridge.log
+            exit 1
+          fi
+          python3 -m winbridge compare-api probe/windows.json probe/winbridge.json | tee probe/comparison.json
+          cat probe/winbridge.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-api-comparison
+          path: probe/*.json
+          if-no-files-found: error

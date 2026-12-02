@@ -106,6 +106,32 @@ class FoundationTests(unittest.TestCase):
         self.assertEqual(rejected.stdout, b"")
         self.assertIn(b"winbridge:", rejected.stderr)
 
+    def test_api_comparison_reports_an_actual_behavior_difference_by_api(self):
+        windows = self.root / "windows.json"
+        candidate = self.root / "candidate.json"
+        baseline = {
+            "bcrypt_status": "0x00000000", "sha256_matches": True,
+            "schannel_acquire_status": "0x00000000", "schannel_start_status": "0x00090312",
+            "tls_client_hello": True,
+        }
+        windows.write_text(json.dumps(baseline), encoding="utf-8-sig")
+        command = [sys.executable, "-m", "winbridge", "compare-api", str(windows), str(candidate)]
+        for incoming, matches in [
+            (baseline, True),
+            (dict(baseline, schannel_acquire_status="0x80090302",
+                  schannel_start_status=None, tls_client_hello=False), False),
+        ]:
+            candidate.write_text(json.dumps(incoming))
+            report = json.loads(subprocess.check_output(command))
+            self.assertEqual(report["matches_reference"], matches)
+            self.assertTrue(report["checks"]["BCrypt SHA-256"]["matches"])
+            self.assertEqual(report["checks"]["Schannel TLS ClientHello"]["matches"], matches)
+
+        candidate.write_text(json.dumps(dict(baseline, schannel_start_status=None)))
+        failure = subprocess.run(command, capture_output=True)
+        self.assertEqual(failure.returncode, 1)
+        self.assertIn(b"inconsistent Schannel results", failure.stderr)
+
     def test_steam_install_and_launch_use_explicit_prefix(self):
         prefix = self.root / "Steam Prefix"
         installer = self.fixture(pe_header(0x014C, 32))

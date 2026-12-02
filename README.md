@@ -77,6 +77,7 @@ See the [M4 Mac mini validation guide](docs/gta-v-m4.md) for the Steam App ID,
 graphics backend comparison, and frame-time analysis.
 
 [Compatibility roadmap review](docs/compatibility-roadmap-review.md) tracks what this preview implements and what still requires engine work.
+[Windows API interoperability](docs/windows-api-compatibility.md) covers the Windows and WinBridge behavior comparison, component licensing, and per-profile overrides.
 
 For Steam update errors, use **Quit Steam**, then **Repair Steam Environment**
 in the Steam tab before opening the client again. Repair runs the engine's

@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
+from .api_probe import compare_api_runs
 from .pe import inspect_pe
 from .performance import frame_stats
 from .steam import run_steam
@@ -17,6 +18,9 @@ def main() -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     inspect = commands.add_parser("inspect-pe", help="report the machine declared in a PE header")
     inspect.add_argument("path", type=Path)
+    compare = commands.add_parser("compare-api", help="compare two JSON reports from the Windows API probe")
+    compare.add_argument("reference", type=Path, help="API probe result from Windows")
+    compare.add_argument("candidate", type=Path, help="API probe result from the compatibility engine")
     probe = commands.add_parser("probe-wine", help="query the version of a trusted Wine loader")
     probe.add_argument("--wine", type=Path, help="Wine executable path (defaults to PATH lookup)")
     steam_install = commands.add_parser("steam-install", help="run Windows Steam setup in Wine")
@@ -36,6 +40,8 @@ def main() -> int:
     try:
         if args.command == "inspect-pe":
             report = asdict(inspect_pe(args.path))
+        elif args.command == "compare-api":
+            report = compare_api_runs(args.reference, args.candidate)
         elif args.command == "probe-wine":
             report = probe_wine(args.wine)
         elif args.command == "frame-stats":
