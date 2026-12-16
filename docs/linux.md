@@ -85,3 +85,14 @@ with varied interior pixels. It uses a disposable environment and stops
 before account entry. Only run this on a fresh test machine. Neither a
 painted window nor a successful graphics test verifies Rockstar sign-in,
 GTA V gameplay or performance on an M4.
+
+## First Linux preview results
+
+The [published Linux archive](https://github.com/b9nnpnvrdm-wq/WinBridge/releases/tag/linux-preview-f2928dcc2718)
+has SHA-256 `3341033d6d772f6e2e3791dded13f67a8fc130d77aa77bcc5172089c034bf0bb`.
+On the [Ubuntu 24.04 release runner](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/49756434486)
+with Wine 11, all 20 unit tests, desktop, both timers, offline crypto and
+the D3D11 shader probe passed. The first timer launch including prefix setup
+took 5726 ms. With that prefix initialized, the cold server took 515 ms and
+the median repeat took 114 ms. The [Steam test](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/49752641457)
+reached a visible Windows Steam sign-in window. No account was entered.

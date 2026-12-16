@@ -98,3 +98,16 @@ For a black Steam sign-in window, quit Steam, enable **Use alternative Steam
 sign-in rendering** with the built-in engine, and reopen Steam. Keep **Use
 software rendering for the Steam interface** enabled for this test.
 **Open Steam Logs** shows the client-side bootstrap and browser logs.
+
+## Preview 0.5.3 testing notes
+
+If Steam finishes an update and closes without returning, wait for it to
+exit and choose **Open Steam** again. The [Mac sign-in test](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/49760449234)
+needed one reopen before it detected a painted login window. The test
+automates this retry. The app leaves it to you. An
+[earlier run](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/49757918818)
+also logged a division-by-zero crash. Startup reliability remains under test.
+
+The [Direct3D 11 to Metal experiment](experiments/dxmt/README.md) had
+different results on two Mac runners. Neither preview includes DXMT.
+Account sign-in and GTA V gameplay remain unverified.
