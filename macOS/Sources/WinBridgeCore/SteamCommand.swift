@@ -1,5 +1,16 @@
 import Foundation
 
+/// Commands tracked by WinBridge within one resolved Wine prefix.
+public enum CommandKind: Hashable {
+    case standard, steamClient, steamGame, steamShutdown
+
+    public func canStart(alongside active: Set<CommandKind>) -> Bool {
+        if active.isEmpty { return true }
+        // Steam forwards -applaunch and -shutdown to an existing client.
+        return active == [.steamClient] && (self == .steamGame || self == .steamShutdown)
+    }
+}
+
 public enum SteamCommand {
     public static func make(
         wine: String, prefix: String, windowsExecutable: String,

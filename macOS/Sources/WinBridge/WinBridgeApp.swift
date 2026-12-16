@@ -88,7 +88,7 @@ private struct SetupView: View {
     @ObservedObject var launcher: Launcher
     @ObservedObject var preferences: EnginePreferences
     @AppStorage("steamSoftwareRendering") private var steamSoftwareRendering = true
-    @AppStorage("steamInProcessGraphics") private var steamInProcessGraphics = false
+    @AppStorage("steamInProcessGraphics") private var steamInProcessGraphics = true
 
     var body: some View {
         ScrollView {
@@ -129,7 +129,7 @@ private struct SetupView: View {
                     Toggle("Use software rendering for the Steam interface", isOn: $steamSoftwareRendering)
                     if preferences.useBundled {
                         Toggle("Use alternative Steam sign-in rendering", isOn: $steamInProcessGraphics)
-                        Text("If Steam opens to a black window, quit Steam, enable this option, and reopen Steam.")
+                        Text("Keep both rendering options on for the tested sign-in mode. Quit and reopen Steam after changing these options. They affect the Steam interface only.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     HStack {
@@ -146,7 +146,7 @@ private struct SetupView: View {
                     HStack {
                         Button(appID.isEmpty ? "Open Steam" : "Launch Game") { start(steamClient) }
                             .buttonStyle(.borderedProminent)
-                            .disabled(launcher.isRunning(prefix) || resolvedSteam == nil)
+                            .disabled(!launcher.canStart(launchKind, in: prefix) || resolvedSteam == nil)
                     }
                     Text("GTA V Legacy Story Mode is a test target. Gameplay through WinBridge is still unverified.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -186,14 +186,20 @@ private struct SetupView: View {
         return FileManager.default.fileExists(atPath: folder.path) ? folder : nil
     }
 
+    private var launchKind: CommandKind {
+        appID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .steamClient : .steamGame
+    }
+
     private func start(_ executable: String, installing: Bool = false) {
         let program = installing ? executable : (resolvedSteam ?? "")
         if !installing { steamClient = program }
         launcher.start(
-            runningMessage: installing ? "Running Steam Setup…" : "Opening Steam…",
+            runningMessage: installing ? "Running Steam Setup…" :
+                (launchKind == .steamGame ? "Requesting game from Steam…" : "Opening Steam…"),
             completionMessage: installing ? "Steam Setup exited. Open Steam to continue." :
-                "The Steam launch command exited. Open Steam Logs to check its startup.",
-            kind: installing ? .standard : .steamClient
+                (launchKind == .steamGame ? "The game request finished. Check Steam for game status." :
+                 "The Steam launch command exited. Open Steam Logs to check its startup."),
+            kind: installing ? .standard : launchKind
         ) {
             try SteamCommand.make(
                 wine: preferences.engine ?? "",
@@ -266,10 +272,6 @@ struct LauncherStatus: View {
 
 @MainActor
 final class Launcher: ObservableObject {
-    enum CommandKind: Hashable {
-        case standard, steamClient, steamShutdown
-    }
-
     private struct CommandKey: Hashable {
         let prefix: String
         let kind: CommandKind
@@ -286,8 +288,13 @@ final class Launcher: ObservableObject {
     }
 
     func canQuitSteam(_ prefix: String) -> Bool {
+        canStart(.steamShutdown, in: prefix)
+    }
+
+    func canStart(_ kind: CommandKind, in prefix: String) -> Bool {
         let path = normalized(prefix)
-        return !active.keys.contains { $0.prefix == path && $0.kind != .steamClient }
+        let kinds = active.keys.filter { $0.prefix == path }.map(\.kind)
+        return kind.canStart(alongside: Set(kinds))
     }
 
     private func normalized(_ path: String) -> String {
@@ -305,8 +312,7 @@ final class Launcher: ObservableObject {
             let invocation = try command()
             let prefix = normalized(invocation.environment["WINEPREFIX"] ?? "")
             let key = CommandKey(prefix: prefix, kind: kind)
-            let canStart = kind == .steamShutdown ? canQuitSteam(prefix) : !isRunning(prefix)
-            guard canStart else {
+            guard canStart(kind, in: prefix) else {
                 status = "A Windows command is already running in this environment."
                 return
             }

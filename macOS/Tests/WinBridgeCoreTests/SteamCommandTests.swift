@@ -3,6 +3,18 @@ import XCTest
 @testable import WinBridgeCore
 
 final class SteamCommandTests: XCTestCase {
+    func testRunningSteamCanReceiveOneGameRequestWithoutRestarting() {
+        XCTAssertTrue(CommandKind.steamGame.canStart(alongside: []))
+        XCTAssertTrue(CommandKind.steamGame.canStart(alongside: [.steamClient]))
+        XCTAssertTrue(CommandKind.steamShutdown.canStart(alongside: [.steamClient]))
+        XCTAssertFalse(CommandKind.steamClient.canStart(alongside: [.steamClient]))
+        XCTAssertFalse(CommandKind.standard.canStart(alongside: [.steamClient]))
+        for busy: Set<CommandKind> in [[.standard], [.steamGame], [.steamClient, .steamGame], [.steamShutdown]] {
+            XCTAssertFalse(CommandKind.steamGame.canStart(alongside: busy))
+            XCTAssertFalse(CommandKind.steamShutdown.canStart(alongside: busy))
+        }
+    }
+
     func testLaunchBuildsExplicitArgumentVectorAndPrefix() throws {
         let fixture = try makeFixture()
         let command = try SteamCommand.make(
