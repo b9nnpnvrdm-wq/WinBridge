@@ -1,0 +1,285 @@
+name: Check Finder delivery on Intel macOS
+on:
+  push:
+    branches: [finder-check]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: winbridge-wine
+          run-id: 49854053705
+          github-token: ${{ github.token }}
+          path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-fixtures
+          run-id: 49854053705
+          github-token: ${{ github.token }}
+          path: dist/windows-fixtures
+      - name: Cross-compile and check the arm64 package
+        run: |
+          ./scripts/package-macos.sh
+          cd dist
+          shasum -a 256 -c WinBridge-arm64.zip.sha256
+          ditto -x -k WinBridge-arm64.zip "$RUNNER_TEMP/steam-smoke"
+          codesign --verify --deep --strict "$RUNNER_TEMP/steam-smoke/WinBridge.app"
+      - name: Test the actual engine with the native Intel test harness
+        run: |
+          export WINBRIDGE_TEST_WINE="$PWD/dist/WinBridge.app/Contents/SharedSupport/Wine/bin/wine"
+          export WINBRIDGE_TEST_FIXTURES="$PWD/dist/windows-fixtures"
+          xcrun swift test --package-path macOS --arch x86_64
+      - name: Build a native launcher only in the disposable copy
+        run: |
+          xcrun swift build --package-path macOS --arch x86_64 -c release
+          bin=$(xcrun swift build --package-path macOS --arch x86_64 -c release --show-bin-path)
+          app="$RUNNER_TEMP/steam-smoke/WinBridge.app"
+          install -m755 "$bin/WinBridge" "$app/Contents/MacOS/WinBridge"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ./scripts/smoke-test-finder-open.sh "$app" "$PWD/dist/windows-fixtures/app/fixture.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arm64-cross-build
+          path: |
+            dist/WinBridge-arm64.zip
+            dist/WinBridge-arm64.zip.sha256
+            dist/wine-11.0-source.tar.gz
+            dist/freetype-2.15.0.tar.xz
+          compression-level: 0
+      - name: Get Windows Steam setup
+        run: |
+          cd "$RUNNER_TEMP/steam-smoke"
+          curl -fsSL --retry 2 https://cdn.fastly.steamstatic.com/client/installer/SteamSetup.exe -o SteamSetup.exe
+      - name: Install Steam and inspect startup
+        shell: bash
+        timeout-minutes: 10
+        env:
+          RENDERER: ${{ inputs.renderer || 'in-process' }}
+        run: |
+          directory="$RUNNER_TEMP/steam-smoke"
+          cd "$directory"
+          runtime="$directory/WinBridge.app/Contents/SharedSupport/Wine/bin"
+          export WINEPREFIX="$directory/prefix"
+          export WINEDEBUG="-all,err+module,err+secur32,err+schannel,err+winediag"
+          export WINEDLLOVERRIDES="mscoree,mshtml="
+          cleanup() {
+            "$runtime/wineserver" -k || true
+            "$runtime/wineserver" -w || true
+          }
+          trap cleanup EXIT
+
+          "$runtime/wine" "$directory/SteamSetup.exe" /S >installer.log 2>&1 &
+          installer=$!
+          client=""
+          for attempt in {1..36}; do
+            if [[ -d "$WINEPREFIX/drive_c" ]]; then
+              client=$(find "$WINEPREFIX/drive_c" -iname Steam.exe -type f -print -quit)
+              [[ -z "$client" ]] || break
+            fi
+            if ! kill -0 "$installer" 2>/dev/null; then
+              status=0
+              wait "$installer" || status=$?
+              echo "SteamSetup Wine exit status: $status"
+              break
+            fi
+            sleep 4
+          done
+          echo "::group::Steam installer log"
+          tail -80 installer.log
+          echo "::endgroup::"
+          if [[ -z "$client" ]]; then
+            ps -Ao pid,comm | grep -Ei 'wine|steam' || true
+            echo "::error::Steam.exe was not installed within the probe window"
+            exit 1
+          fi
+          sleep 5
+          echo 'Found installed Steam.exe.'
+          # The installer can start a client itself. Close only this disposable
+          # environment so the compatibility flags are used on the next launch.
+          "$runtime/wineserver" -k || true
+          "$runtime/wineserver" -w
+          # On new packaged builds exercise the same Open With event as Finder.
+          # Manual runs retain the direct engine control for older releases.
+          support="$HOME/Library/Application Support/WinBridge"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            defaults write com.winbridge.preview didFinishEngineSetup -bool true
+            defaults write com.winbridge.preview useBundledWine -bool true
+            defaults write com.winbridge.preview steamAppID -string "271590"
+            # No Steam prefix, client path or rendering options are preconfigured.
+          fi
+          launch_client() {
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              echo 'Opening installed Steam.exe through WinBridge Finder handling.'
+              open -g -a "$directory/WinBridge.app" "$client"
+              return
+            fi
+            case "$RENDERER" in
+              in-process)
+                export WINBRIDGE_STEAM_IN_PROCESS_GPU=1
+                render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing -cef-force-opaque-backgrounds)
+                ;;
+              software) render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing) ;;
+              *) echo 'Unknown Steam interface mode' >&2; exit 1 ;;
+            esac
+            WINEDEBUG="$WINEDEBUG,+pid,+seh,+loaddll,trace+winbridge" \
+              "$runtime/wine" "$client" "${render_flags[@]}" >>steam.log 2>&1 &
+          }
+          launch_client
+          # A fresh install can apply both the bootstrap and the 64-bit client
+          # update before it starts the process that draws the sign-in window.
+          helper_started=false
+          reopened=false
+          for attempt in {1..54}; do
+            if pgrep -fi 'steamwebhelper\.exe' >/dev/null; then
+              helper_started=true
+              # The browser usually initializes its shared context before it
+              # creates the sign-in window. Give it time to get to the UI.
+              sleep 55
+              break
+            fi
+            # Only reopen after the updater logged completion and no client
+            # remains. Never interrupt installation or bypass verification.
+            if [[ "$reopened" == false && "$attempt" -ge 20 ]] &&
+               grep -qF 'Update complete, launching Steam' "$(dirname "$client")/logs/bootstrap_log.txt" 2>/dev/null &&
+               ! pgrep -fi 'steam(webhelper)?\.exe' >/dev/null; then
+              sleep 8
+              if ! pgrep -fi 'steam(webhelper)?\.exe' >/dev/null; then
+                echo 'Updater exited without a client. Reopening the updated Steam once.'
+                reopened=true
+                launch_client
+              fi
+            fi
+            sleep 4
+          done
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(defaults read com.winbridge.preview steamClient)" -ef "$client" ]]
+            [[ "$(defaults read com.winbridge.preview prefix)" -ef "$WINEPREFIX" ]]
+            echo 'WinBridge selected the installed client and its original environment.'
+            cat "$support/Logs/"*.log >steam.log
+          fi
+          tail -65 steam.log
+          logs="$(dirname "$client")/logs"
+          for name in bootstrap_log.txt cef_log.txt webhelper.txt; do
+            if [[ -f "$logs/$name" ]]; then
+              echo "::group::$name"
+              tail -35 "$logs/$name"
+              echo "::endgroup::"
+            fi
+          done
+          if [[ -f "$logs/cef_log.txt" ]]; then
+            failures=$(grep -F -c 'Exiting GPU process due to errors during initialization' "$logs/cef_log.txt" || true)
+            printf 'Browser GPU initialization shutdowns: %s\n' "$failures"
+          fi
+
+          # Keep the window check independent of failures in background processes.
+          # A visible login and a process crash can both occur in one test.
+          crash=false
+          if grep -Ei 'unable to find a valid console font|unhandled division by zero|unhandled page fault' steam.log; then
+            crash=true
+            echo "::group::Faulting process and DLL context"
+            grep -E 'Starting debugger|[Uu]nhandled|:trace:loaddll:.*[.]exe" at|:trace:seh:dispatch_exception code=c0000094' steam.log | tail -60 || true
+            echo "::endgroup::"
+          fi
+          if [[ "$helper_started" != true ]]; then
+            fault=$(grep -m1 -E 'Unhandled page fault|Unhandled exception' steam.log || true)
+            if [[ -n "$fault" ]]; then
+              echo "::group::Steam process fault"
+              printf '%s\n' "$fault"
+              thread=$(sed -nE 's/.*\(thread ([[:xdigit:]]+)\).*/\1/p' <<< "$fault")
+              if [[ -n "$thread" ]]; then
+                grep -iE "(^|:)$thread:.*(trace:seh:|trace:loaddll:|err:)" steam.log | tail -60 || true
+              fi
+              echo 'Recent loaded modules:'
+              grep 'trace:loaddll:' steam.log | tail -65 || true
+              echo '::endgroup::'
+            fi
+            echo "::error::Steam did not reach its web helper during the probe window"
+            exit 1
+          fi
+          echo 'Steam started its web helper.'
+          if [[ "$RENDERER" == in-process ]] && ! grep -Fm1 'Steam web helper uses the in-process GPU command line.' steam.log; then
+            echo '::error::The bundled engine did not apply the browser graphics workaround'
+            exit 1
+          fi
+          if pids=$(pgrep -fi 'steam\.exe|steamwebhelper\.exe'); then
+            echo 'A Steam process remains active.'
+            # Probe the test account's Steam windows without signing in.
+            printf '%s\n' "$pids" | xcrun swift -e '
+              import AppKit
+              import CoreGraphics
+              import Foundation
+
+              var pids: Set<Int32> = []
+              while let line = readLine() {
+                  if let pid = Int32(line) { pids.insert(pid) }
+              }
+              let windows = CGWindowListCopyWindowInfo(
+                  [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+              ) as? [[String: Any]] ?? []
+              let candidates = windows.compactMap { window -> (Int, CGRect, String)? in
+                  guard let pid = window[kCGWindowOwnerPID as String] as? Int32, pids.contains(pid),
+                        let layer = window[kCGWindowLayer as String] as? Int, layer == 0,
+                        let id = window[kCGWindowNumber as String] as? Int,
+                        let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                        let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                        rect.width >= 180, rect.height >= 120 else { return nil }
+                  return (id, rect, window[kCGWindowName as String] as? String ?? "unknown title")
+              }
+              guard let window = candidates.first(where: { $0.2 == "Sign in to Steam" }) else {
+                  print("No visible Steam sign-in window detected on this runner.")
+                  exit(1)
+              }
+              print("On-screen Steam window \(window.2) at \(Int(window.1.width)) by \(Int(window.1.height)).")
+              let url = FileManager.default.temporaryDirectory
+                  .appendingPathComponent(UUID().uuidString).appendingPathExtension("png")
+              defer { try? FileManager.default.removeItem(at: url) }
+              let capture = Process()
+              capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+              capture.arguments = ["-x", "-o", "-l", String(window.0), url.path]
+              try capture.run()
+              capture.waitUntilExit()
+              guard capture.terminationStatus == 0, let bytes = try? Data(contentsOf: url),
+                    let image = NSBitmapImageRep(data: bytes) else {
+                  print("Steam window pixels could not be read on this runner.")
+                  exit(1)
+              }
+              var sampled = 0
+              var nearBlack = 0
+              var shades = Set<Int>()
+              for y in stride(from: image.pixelsHigh / 5, to: image.pixelsHigh * 4 / 5, by: 12) {
+                  for x in stride(from: image.pixelsWide / 10, to: image.pixelsWide * 9 / 10, by: 12) {
+                      guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                      sampled += 1
+                      let brightness = max(color.redComponent, color.greenComponent, color.blueComponent)
+                      shades.insert(Int(brightness * 255))
+                      if brightness < 0.035 {
+                          nearBlack += 1
+                      }
+                  }
+              }
+              if sampled > 0 {
+                  print("Steam window near-black interior samples: \(nearBlack)/\(sampled)")
+              }
+              print("Distinct sampled brightness levels", shades.count)
+              guard sampled >= 100, nearBlack * 10 < sampled * 9, shades.count >= 8 else {
+                  print("Steam login interior appears empty or near-black.")
+                  exit(1)
+              }
+            '
+          else
+            echo "::error::Steam processes exited after bootstrap"
+            exit 1
+          fi
+          if [[ "$crash" == true ]]; then
+            echo "::error::Steam drew its sign-in window but Wine reported a process failure. Inspect the fault context above."
+            exit 1
+          fi
