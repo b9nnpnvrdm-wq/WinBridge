@@ -52,6 +52,21 @@ jobs:
           gh release download "$PREVIEW" --pattern 'WinBridge-arm64.zip*'
           shasum -a 256 -c WinBridge-arm64.zip.sha256
           ditto -x -k WinBridge-arm64.zip .
+      - name: Identify the runner graphics devices and Wine driver exports
+        shell: bash
+        run: |
+          system_profiler SPDisplaysDataType
+          xcrun swift -e '
+            import Metal
+            let devices = MTLCopyAllDevices()
+            print("Metal device count", devices.count)
+            for device in devices { print(device.name, "Apple7 family", device.supportsFamily(.apple7)) }
+          '
+          driver="$PWD/WinBridge.app/Contents/SharedSupport/Wine/lib/wine/x86_64-unix/winemac.so"
+          nm -gU "$driver" > exports.txt
+          if ! grep -E ' _(macdrv_functions|get_win_data|release_win_data|macdrv_view_(create_metal_view|get_metal_layer|release_metal_view))$' exports.txt; then
+            echo 'No DXMT window/Metal view exports found in the packaged driver.'
+          fi
       - name: Test back-buffer color readback and presentation
         shell: bash
         run: |
