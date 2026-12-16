@@ -63,6 +63,53 @@ final class WindowsApplicationTests: XCTestCase {
         XCTAssertNil(plan.environment["WINEPATH"])
     }
 
+    func testFinderSteamUsesOwningEnvironmentAndBrowserSettings() throws {
+        let root = try temporaryDirectory()
+        let profile = WindowsApplication(name: "Old Steam Setup", location: root)
+        let folder = profile.prefix.appendingPathComponent("drive_c/Program Files (x86)/Steam")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data().write(to: profile.prefix.appendingPathComponent("system.reg"))
+        let client = folder.appendingPathComponent("Steam.exe")
+        try image(machine: 0x014C, optionalSize: 96).write(to: client)
+        let shortcut = root.appendingPathComponent("Shortcut.exe")
+        try FileManager.default.createSymbolicLink(at: shortcut, withDestinationURL: client)
+        let installation = try XCTUnwrap(SteamInstallation.containing(shortcut))
+        XCTAssertEqual(installation.prefix.path, profile.prefix.path)
+        XCTAssertEqual(installation.client.path, client.path)
+        XCTAssertEqual(SteamInstallation.discover(prefixes: [root.path, profile.prefix.path, profile.prefix.path]), [installation])
+        XCTAssertEqual(try SteamInstallation.resolve(prefix: profile.prefix.path, selected: ""), installation)
+        XCTAssertThrowsError(try SteamInstallation.resolve(prefix: root.path, selected: client.path))
+        let launch = try SteamCommand.make(wine: "/usr/bin/true", prefix: installation.prefix.path,
+            windowsExecutable: installation.client.path, installing: false,
+            softwareRendering: true, inProcessGraphics: true, environment: [:])
+        XCTAssertEqual(launch.arguments, [client.path, "-cef-disable-gpu", "-cef-disable-gpu-compositing", "-cef-force-opaque-backgrounds"])
+        XCTAssertEqual(launch.environment["WINEPREFIX"], profile.prefix.path)
+        XCTAssertEqual(launch.environment["WINBRIDGE_STEAM_IN_PROCESS_GPU"], "1")
+        XCTAssertEqual(launch.environment["WINEDEBUG"], "fixme-all,trace+winbridge")
+    }
+
+    func testDoNotMistakeHelpersAndSetupForInstalledSteam() throws {
+        let root = try temporaryDirectory()
+        for name in ["SteamSetup.exe", "steamwebhelper.exe", "SteamService.exe", "random.exe"] {
+            let file = root.appendingPathComponent(name)
+            try image(machine: 0x8664, optionalSize: 112).write(to: file)
+            XCTAssertNil(SteamInstallation.containing(file))
+            XCTAssertThrowsError(try SteamInstallation.resolve(prefix: root.path, selected: file.path))
+        }
+        XCTAssertEqual(SteamInstallation.FileRole(root.appendingPathComponent("SteamSetup.EXE")), .setup)
+        XCTAssertEqual(SteamInstallation.FileRole(root.appendingPathComponent("steamwebhelper.exe")), .helper)
+        XCTAssertNil(SteamInstallation.FileRole(root.appendingPathComponent("ordinary.exe")))
+        let custom = root.appendingPathComponent("Steam.exe")
+        try image(machine: 0x8664, optionalSize: 112).write(to: custom)
+        XCTAssertNil(SteamInstallation.containing(custom))
+        XCTAssertThrowsError(try SteamInstallation.resolve(prefix: root.path, selected: custom.path))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("drive_c"), withIntermediateDirectories: true)
+        try Data().write(to: root.appendingPathComponent("system.reg"))
+        XCTAssertEqual(try SteamInstallation.resolve(prefix: root.path, selected: custom.path).client.path, custom.path)
+        try Data().write(to: custom)
+        XCTAssertThrowsError(try SteamInstallation.resolve(prefix: root.path, selected: custom.path))
+    }
+
     func testRealWindowsRuntimeFixtures() throws {
         let environment = ProcessInfo.processInfo.environment
         let wine = try XCTUnwrapOrSkip(environment["WINBRIDGE_TEST_WINE"], "Run with a packaged Wine engine")

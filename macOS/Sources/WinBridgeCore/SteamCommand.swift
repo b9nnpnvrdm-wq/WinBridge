@@ -47,6 +47,9 @@ public enum SteamCommand {
         var environment = inherited
         environment["WINEPREFIX"] = prefix.path
         environment["WINBRIDGE_STEAM_IN_PROCESS_GPU"] = !installing && inProcessGraphics ? "1" : nil
+        if !installing && inProcessGraphics && environment["WINEDEBUG"] == nil {
+            environment["WINEDEBUG"] = "fixme-all,trace+winbridge"
+        }
         if metalHUD { environment["MTL_HUD_ENABLED"] = "1" }
         return WineInvocation(
             executable: loader, arguments: arguments,

@@ -99,6 +99,21 @@ sign-in rendering** with the built-in engine, and reopen Steam. Keep **Use
 software rendering for the Steam interface** enabled for this test.
 **Open Steam Logs** shows the client-side bootstrap and browser logs.
 
+## Steam sign-in on Mac
+
+In 0.5.4, Finder and Windows Apps route an installed Steam.exe to the
+Steam tab with its existing Windows environment. This uses the Steam tab's
+engine and browser settings and skips any saved game ID. SteamSetup.exe
+opens setup instructions instead. Steam's background helpers are not
+standalone clients.
+
+If the window is black, fully quit Steam first. Select the built-in engine
+in Settings and choose **Steam → Find Installed Steam**. Pick your installation
+if prompted, then **Open Steam for Sign-In**. This turns on both rendering
+options. The search checks the selected environment, the default Steam
+folder and known application profiles. For a custom installation outside
+drive_c, explicitly select the matching environment and Steam.exe.
+
 ## Preview 0.5.3 testing notes
 
 If Steam finishes an update and closes without returning, wait for it to

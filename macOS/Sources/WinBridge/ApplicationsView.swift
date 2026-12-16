@@ -6,6 +6,7 @@ struct ApplicationsView: View {
     @ObservedObject var launcher: Launcher
     @ObservedObject var preferences: EnginePreferences
     @ObservedObject var finderFiles: FinderFiles
+    let openSteamFile: (URL, WindowsApplication) -> Void
     @State private var dropping = false
     @State private var profiles: [WindowsApplication] = []
     @State private var selected: UUID?
@@ -31,7 +32,7 @@ struct ApplicationsView: View {
             .frame(minWidth: 175, idealWidth: 205, maxWidth: 255)
 
             if let profile = profiles.first(where: { $0.id == selected }) {
-                ApplicationEditor(profile: profile, launcher: launcher, preferences: preferences, save: save)
+                ApplicationEditor(profile: profile, launcher: launcher, preferences: preferences, save: save, openSteamFile: openSteamFile)
                     .id(profile.id)
                     .frame(minWidth: 430)
             } else {
@@ -81,6 +82,10 @@ struct ApplicationsView: View {
                 selected = profile.id
                 accepted = true
                 if run {
+                    if SteamInstallation.FileRole(url.resolvingSymlinksInPath()) != nil {
+                        openSteamFile(url.resolvingSymlinksInPath(), profile)
+                        continue
+                    }
                     launcher.start(runningMessage: "Opening \(profile.name)…", completionMessage: "The Windows command exited.") {
                         try profile.command(.run, bundledWine: preferences.engine)
                     }
@@ -115,6 +120,7 @@ private struct ApplicationEditor: View {
     @ObservedObject var launcher: Launcher
     @ObservedObject var preferences: EnginePreferences
     let save: (WindowsApplication) throws -> Void
+    let openSteamFile: (URL, WindowsApplication) -> Void
     @State private var fileInfo: String?
     @State private var installerInfo: String?
     @State private var componentStatus: String?
@@ -190,6 +196,14 @@ private struct ApplicationEditor: View {
 
     private func run(_ action: WindowsApplication.Action) {
         do { try save(profile) } catch { launcher.report(error); return }
+        if action == .run || action == .install {
+            let path = action == .run ? profile.executable : profile.installer
+            let file = URL(fileURLWithPath: NSString(string: path).expandingTildeInPath).resolvingSymlinksInPath()
+            if SteamInstallation.FileRole(file) != nil {
+                openSteamFile(file, profile)
+                return
+            }
+        }
         launcher.start(runningMessage: "Running the Windows command…", completionMessage: "The Windows command exited successfully.") {
             try profile.command(action, bundledWine: preferences.engine)
         }

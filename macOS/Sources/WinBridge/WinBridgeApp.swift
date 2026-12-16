@@ -11,16 +11,19 @@ struct WinBridgeApp: App {
     @StateObject private var preferences = EnginePreferences()
     @NSApplicationDelegateAdaptor(FinderFiles.self) private var finderFiles
     @State private var tab = "apps"
+    @State private var steamRequest: SteamFileRequest?
 
     var body: some Scene {
         Window("WinBridge", id: "main") {
             Group {
                 if preferences.finishedSetup {
                     TabView(selection: $tab) {
-                        ApplicationsView(launcher: launcher, preferences: preferences, finderFiles: finderFiles)
+                        ApplicationsView(launcher: launcher, preferences: preferences, finderFiles: finderFiles) { file, profile in
+                            steamRequest = SteamFileRequest(file: file, profilePrefix: profile.prefix)
+                        }
                             .tabItem { Label("Windows Apps", systemImage: "square.grid.2x2") }
                             .tag("apps")
-                        SetupView(launcher: launcher, preferences: preferences)
+                        SetupView(launcher: launcher, preferences: preferences, request: $steamRequest)
                             .tabItem { Label("Steam", systemImage: "gamecontroller") }
                             .tag("steam")
                     }
@@ -30,6 +33,9 @@ struct WinBridgeApp: App {
             }
             .onChange(of: finderFiles.pending) { _, files in
                 if !files.isEmpty { tab = "apps" }
+            }
+            .onChange(of: steamRequest?.id) { _, request in
+                if request != nil { tab = "steam" }
             }
             .safeAreaInset(edge: .bottom) { LauncherStatus(launcher: launcher) }
             .frame(minWidth: 660, idealWidth: 820, minHeight: 560, idealHeight: 760)
@@ -78,20 +84,33 @@ private final class AppUpdates {
     }
 }
 
+private struct SteamFileRequest {
+    let id = UUID()
+    let file: URL
+    let profilePrefix: URL
+}
+
+private let steamHome = FileManager.default.homeDirectoryForCurrentUser
+    .appendingPathComponent("Library/Application Support/WinBridge")
+
 private struct SetupView: View {
-    @AppStorage("prefix") private var prefix = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/WinBridge/Steam").path
+    @AppStorage("prefix") private var prefix = steamHome.appendingPathComponent("Steam").path
     @AppStorage("steamClient") private var steamClient = ""
     @AppStorage("steamAppID") private var appID = ""
     @AppStorage("metalHUD") private var metalHUD = false
     @State private var installer = ""
+    @State private var matches: [SteamInstallation] = []
+    @State private var choosing = false
     @ObservedObject var launcher: Launcher
     @ObservedObject var preferences: EnginePreferences
+    @Binding var request: SteamFileRequest?
     @AppStorage("steamSoftwareRendering") private var steamSoftwareRendering = true
     @AppStorage("steamInProcessGraphics") private var steamInProcessGraphics = true
 
     var body: some View {
-        ScrollView {
+        let result = resolution
+        let client = try? result.get()
+        return ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(spacing: 16) {
                     Image(systemName: "gamecontroller.fill")
@@ -108,12 +127,15 @@ private struct SetupView: View {
                 step("Steam environment", icon: "gearshape.2") {
                     Text(preferences.useBundled ? "Using built-in Wine 11.0" : "Using external Wine")
                     SettingsLink { Text("Change Wine Engine…") }
-                    PathField(label: "Steam environment", value: $prefix, directory: true)
+                    PathField(label: "Steam environment", value: Binding(get: { prefix }, set: {
+                        prefix = $0
+                        steamClient = ""
+                    }), directory: true)
                     Text("First launch can take longer while Wine creates this environment.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 step("Install Windows Steam", icon: "arrow.down.circle") {
-                    Text("Download the Windows installer, select SteamSetup.exe, then run it. When Steam opens, sign in and install your game.")
+                    Text("Use SteamSetup.exe only to install Steam. If Steam opens to a black window after setup, quit it and use Open Steam below.")
                     Link("Get Windows Steam", destination: URL(string: "https://store.steampowered.com/about/")!)
                     PathField(label: "SteamSetup.exe", value: $installer)
                     Button("Run Steam Setup") {
@@ -121,8 +143,21 @@ private struct SetupView: View {
                     }.disabled(launcher.isRunning(prefix) || installer.isEmpty)
                 }
                 step("Open Steam or launch a game", icon: "play.circle") {
-                    Text("Select the installed Steam.exe in this environment. Leave the App ID blank to open Steam.")
+                    Button("Find Installed Steam") { findInstalledSteam() }
+                        .confirmationDialog("Choose the Steam installation to use", isPresented: $choosing) {
+                            ForEach(matches, id: \.client.path) { match in
+                                Button(match.client.path) { select(match) }
+                            }
+                        }
                     PathField(label: "Steam.exe", value: $steamClient)
+                    switch result {
+                    case .success(let install):
+                        Label(install.client.path, systemImage: "checkmark.circle")
+                            .textSelection(.enabled).font(.caption)
+                    case .failure(let error):
+                        Text(error.localizedDescription).foregroundStyle(.secondary).font(.callout)
+                    }
+                    Text("Leave the App ID blank to open Steam.")
                     TextField("Steam App ID", text: $appID, prompt: Text("Optional, e.g. 271590"))
                         .textFieldStyle(.roundedBorder)
                     Toggle("Show Metal Performance HUD", isOn: $metalHUD)
@@ -134,8 +169,8 @@ private struct SetupView: View {
                     }
                     HStack {
                         Button("Quit Steam") { quitSteam() }
-                            .disabled(!launcher.canQuitSteam(prefix) || resolvedSteam == nil)
-                        if let logs = steamLogs {
+                            .disabled(!launcher.canQuitSteam(prefix) || client == nil)
+                        if let client, let logs = steamLogs(for: client) {
                             Button("Open Steam Logs") { NSWorkspace.shared.open(logs) }
                         }
                     }
@@ -146,7 +181,17 @@ private struct SetupView: View {
                     HStack {
                         Button(appID.isEmpty ? "Open Steam" : "Launch Game") { start(steamClient) }
                             .buttonStyle(.borderedProminent)
-                            .disabled(!launcher.canStart(launchKind, in: prefix) || resolvedSteam == nil)
+                            .disabled(!launcher.canStart(launchKind, in: prefix) || client == nil)
+                    }
+                    if preferences.useBundled {
+                        Button("Open Steam for Sign-In") {
+                            steamSoftwareRendering = true
+                            steamInProcessGraphics = true
+                            start(steamClient, signInOnly: true)
+                        }
+                        .disabled(launcher.isRunning(prefix) || client == nil)
+                        Text("Black window? Quit Steam completely first. This turns on both rendering options and skips any saved game ID.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
                     Text("GTA V Legacy Story Mode is a test target. Gameplay through WinBridge is still unverified.")
                         .font(.callout).foregroundStyle(.secondary)
@@ -161,28 +206,73 @@ private struct SetupView: View {
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: prefix) { _, _ in steamClient = "" }
+        .task(id: request?.id) {
+            guard let incoming = request else { return }
+            request = nil
+            handle(incoming)
+        }
     }
 
-    private var suggestedClient: String? {
-        let base = URL(fileURLWithPath: NSString(string: prefix).expandingTildeInPath)
-            .appendingPathComponent("drive_c")
-        for folder in ["Program Files (x86)", "Program Files"] {
-            let path = base.appendingPathComponent(folder)
-                .appendingPathComponent("Steam/Steam.exe").path
-            if FileManager.default.fileExists(atPath: path) { return path }
-        }
-        return nil
+    private var resolution: Result<SteamInstallation, Error> {
+        Result { try SteamInstallation.resolve(prefix: prefix, selected: steamClient) }
     }
 
     private var resolvedSteam: String? {
-        let entered = NSString(string: steamClient).expandingTildeInPath
-        return !entered.isEmpty && FileManager.default.fileExists(atPath: entered) ? entered : suggestedClient
+        (try? resolution.get())?.client.path
     }
 
-    private var steamLogs: URL? {
-        guard let resolvedSteam else { return nil }
-        let folder = URL(fileURLWithPath: resolvedSteam).deletingLastPathComponent().appendingPathComponent("logs")
+    private func select(_ install: SteamInstallation) {
+        prefix = install.prefix.path
+        steamClient = install.client.path
+    }
+
+    private func findInstalledSteam() {
+        do {
+            let profiles = try ApplicationLibrary(directory: steamHome).load()
+            var locations = [prefix, steamHome.appendingPathComponent("Steam").path]
+            locations += profiles.map { $0.prefix.path }
+            // Finder may have registered a client that lives in another profile.
+            locations += profiles.compactMap { profile in
+                guard profile.executable.hasPrefix("/") else { return nil }
+                return SteamInstallation.containing(URL(fileURLWithPath: profile.executable))?.prefix.path
+            }
+            matches = SteamInstallation.discover(prefixes: locations)
+            if matches.count == 1, let install = matches.first {
+                select(install)
+            } else if matches.isEmpty {
+                launcher.inform("No standard Steam installation found. Select your installed Steam.exe or run Steam Setup.")
+            } else {
+                choosing = true
+            }
+        } catch { launcher.report(error) }
+    }
+
+    private func handle(_ incoming: SteamFileRequest) {
+        switch SteamInstallation.FileRole(incoming.file) {
+        case .client:
+            let configured = try? resolution.get()
+            guard let install = SteamInstallation.containing(incoming.file)
+                ?? configured.flatMap({ $0.client.path == incoming.file.path ? $0 : nil }) else {
+                launcher.inform("Cannot identify the environment for this Steam.exe. Use Find Installed Steam or select the environment and client here.")
+                return
+            }
+            select(install)
+            start(install.client.path, signInOnly: true, selectedInstall: install)
+        case .setup:
+            installer = incoming.file.path
+            if let existing = SteamInstallation.standard(in: incoming.profilePrefix.path) {
+                select(existing)
+            }
+            launcher.inform("SteamSetup.exe is the installer. Choose Open Steam for an existing installation or Run Steam Setup to install.")
+        case .helper:
+            launcher.inform("This is a Steam background process. Use Find Installed Steam and open Steam.exe.")
+        case nil:
+            break
+        }
+    }
+
+    private func steamLogs(for install: SteamInstallation) -> URL? {
+        let folder = install.client.deletingLastPathComponent().appendingPathComponent("logs")
         return FileManager.default.fileExists(atPath: folder.path) ? folder : nil
     }
 
@@ -190,23 +280,35 @@ private struct SetupView: View {
         appID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .steamClient : .steamGame
     }
 
-    private func start(_ executable: String, installing: Bool = false) {
-        let program = installing ? executable : (resolvedSteam ?? "")
+    private func start(_ executable: String, installing: Bool = false, signInOnly: Bool = false,
+                       selectedInstall: SteamInstallation? = nil) {
+        if installing {
+            let file = URL(fileURLWithPath: NSString(string: executable).expandingTildeInPath).resolvingSymlinksInPath()
+            if let role = SteamInstallation.FileRole(file), role != .setup {
+                launcher.inform("Use SteamSetup.exe to install Steam. Use Open Steam for an installed client.")
+                return
+            }
+        }
+        let game = signInOnly ? "" : appID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let kind: CommandKind = installing ? .standard : (game.isEmpty ? .steamClient : .steamGame)
+        let location = selectedInstall?.prefix.path ?? prefix
+        let program = installing ? executable : (selectedInstall?.client.path ?? resolvedSteam ?? "")
         if !installing { steamClient = program }
+        let forceRendering = signInOnly && selectedInstall == nil
         launcher.start(
             runningMessage: installing ? "Running Steam Setup…" :
-                (launchKind == .steamGame ? "Requesting game from Steam…" : "Opening Steam…"),
+                (kind == .steamGame ? "Requesting game from Steam…" : "Opening Steam…"),
             completionMessage: installing ? "Steam Setup exited. Open Steam to continue." :
-                (launchKind == .steamGame ? "The game request finished. Check Steam for game status." :
-                 "The Steam launch command exited. Open Steam Logs to check its startup."),
-            kind: installing ? .standard : launchKind
+                (kind == .steamGame ? "The game request finished. Check Steam for game status." :
+                 "If the update closed Steam, choose Open Steam again."),
+            kind: kind
         ) {
             try SteamCommand.make(
                 wine: preferences.engine ?? "",
-                prefix: prefix, windowsExecutable: program, installing: installing,
-                appID: appID, metalHUD: !installing && metalHUD,
-                softwareRendering: !installing && steamSoftwareRendering,
-                inProcessGraphics: preferences.useBundled && steamInProcessGraphics
+                prefix: location, windowsExecutable: program, installing: installing,
+                appID: game, metalHUD: !installing && !signInOnly && metalHUD,
+                softwareRendering: !installing && (forceRendering || steamSoftwareRendering),
+                inProcessGraphics: preferences.useBundled && (forceRendering || steamInProcessGraphics)
             )
         }
     }
@@ -301,6 +403,8 @@ final class Launcher: ObservableObject {
         URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
             .standardizedFileURL.resolvingSymlinksInPath().path
     }
+
+    func inform(_ message: String) { status = message }
 
     func report(_ error: Error) { status = error.localizedDescription }
 

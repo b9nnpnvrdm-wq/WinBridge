@@ -1,9 +1,6 @@
 name: Diagnose Windows Steam bootstrap on macOS
 
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/steam-diagnostics.yml']
   workflow_dispatch:
     inputs:
       preview:
@@ -109,17 +106,33 @@ jobs:
           # environment so the compatibility flags are used on the next launch.
           "$runtime/wineserver" -k || true
           "$runtime/wineserver" -w
-          case "$RENDERER" in
-            in-process)
-              export WINBRIDGE_STEAM_IN_PROCESS_GPU=1
-              render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing -cef-force-opaque-backgrounds)
-              ;;
-            software) render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing) ;;
-            *) echo 'Unknown Steam interface mode' >&2; exit 1 ;;
-          esac
-          printf 'Testing the Steam interface with %s\n' "${render_flags[*]}"
-          WINEDEBUG="$WINEDEBUG,+pid,+seh,+loaddll,trace+winbridge" \
-            "$runtime/wine" "$client" "${render_flags[@]}" >steam.log 2>&1 &
+          # On new packaged builds exercise the same Open With event as Finder.
+          # Manual runs retain the direct engine control for older releases.
+          support="$HOME/Library/Application Support/WinBridge"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            defaults write com.winbridge.preview didFinishEngineSetup -bool true
+            defaults write com.winbridge.preview useBundledWine -bool true
+            defaults write com.winbridge.preview steamAppID -string "271590"
+            # No Steam prefix, client path or rendering options are preconfigured.
+          fi
+          launch_client() {
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+              echo 'Opening installed Steam.exe through WinBridge Finder handling.'
+              open -g -a "$directory/WinBridge.app" "$client"
+              return
+            fi
+            case "$RENDERER" in
+              in-process)
+                export WINBRIDGE_STEAM_IN_PROCESS_GPU=1
+                render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing -cef-force-opaque-backgrounds)
+                ;;
+              software) render_flags=(-cef-disable-gpu -cef-disable-gpu-compositing) ;;
+              *) echo 'Unknown Steam interface mode' >&2; exit 1 ;;
+            esac
+            WINEDEBUG="$WINEDEBUG,+pid,+seh,+loaddll,trace+winbridge" \
+              "$runtime/wine" "$client" "${render_flags[@]}" >>steam.log 2>&1 &
+          }
+          launch_client
           # A fresh install can apply both the bootstrap and the 64-bit client
           # update before it starts the process that draws the sign-in window.
           helper_started=false
@@ -141,12 +154,17 @@ jobs:
               if ! pgrep -fi 'steam(webhelper)?\.exe' >/dev/null; then
                 echo 'Updater exited without a client. Reopening the updated Steam once.'
                 reopened=true
-                WINEDEBUG="$WINEDEBUG,+pid,+seh,+loaddll,trace+winbridge" \
-                  "$runtime/wine" "$client" "${render_flags[@]}" >>steam.log 2>&1 &
+                launch_client
               fi
             fi
             sleep 4
           done
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$(defaults read com.winbridge.preview steamClient)" -ef "$client" ]]
+            [[ "$(defaults read com.winbridge.preview prefix)" -ef "$WINEPREFIX" ]]
+            echo 'WinBridge selected the installed client and its original environment.'
+            cat "$support/Logs/"*.log >steam.log
+          fi
           tail -65 steam.log
           logs="$(dirname "$client")/logs"
           for name in bootstrap_log.txt cef_log.txt webhelper.txt; do
