@@ -1,0 +1,89 @@
+name: Linux preview
+
+on:
+  push:
+    branches: [main, linux-preview]
+    paths: ['winbridge/**', 'linux/**', 'tests/linux/**', 'tests/test*.py', 'tests/winapi/**', '.github/workflows/linux.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: Linux desktop, x86, x64 and Direct3D 11
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      WINEDLLOVERRIDES: 'mscoree,mshtml='
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      WINEDEBUG: fixme-all
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Package and test the launcher
+        run: |
+          python3 -m unittest discover -s tests -v
+          python3 linux/package.py
+          cd dist
+          sha256sum WinBridge-linux.pyz > WinBridge-linux.pyz.sha256
+      - name: Install WineHQ stable and Linux test tools
+        run: |
+          curl -fsSL --retry 3 https://dl.winehq.org/wine-builds/winehq.key -o "$RUNNER_TEMP/winehq.asc"
+          fingerprint=$(gpg --show-keys --with-colons "$RUNNER_TEMP/winehq.asc" | awk -F: '$1=="fpr"{print $10; exit}')
+          test "$fingerprint" = D43F640145369C51D786DDEA76F1A20FF987672F
+          sudo install -m644 "$RUNNER_TEMP/winehq.asc" /etc/apt/keyrings/winehq.asc
+          echo 'deb [arch=amd64,i386 signed-by=/etc/apt/keyrings/winehq.asc] https://dl.winehq.org/wine-builds/ubuntu noble main' |
+            sudo tee /etc/apt/sources.list.d/winehq.list
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -q
+          sudo apt-get install --no-install-recommends -y winehq-stable python3-tk xvfb xauth \
+            gcc-mingw-w64-x86-64-posix gcc-mingw-w64-i686-posix libgl1-mesa-dri libgl1-mesa-dri:i386 \
+            xdotool imagemagick fonts-liberation winbind
+          wine --version
+      - name: Compile Windows fixtures
+        run: |
+          x86_64-w64-mingw32-gcc-posix -Wall -Werror -O2 tests/linux/d3d11.c -ld3d11 -ldxguid -o dist/d3d11.exe
+          x86_64-w64-mingw32-gcc-posix -O2 -nostdlib -Wl,-e,api_probe_entry tests/winapi/probe.c -lsecur32 -lbcrypt -lkernel32 -o dist/probe.exe
+          x86_64-w64-mingw32-gcc-posix -O2 -nostdlib -Wl,-e,timer_probe_entry tests/winapi/timer.c -lkernel32 -o dist/timer.exe
+          i686-w64-mingw32-gcc-posix -O2 -nostdlib -Wl,-e,_timer_probe_entry tests/winapi/timer.c -lkernel32 -o dist/timer32.exe
+      - name: Run the packaged desktop and Windows tests
+        run: |
+          export WINEPREFIX="$RUNNER_TEMP/Windows Apps"
+          xvfb-run -a bash -euc '
+            python3 tests/linux/runtime.py --wine "$(command -v wine)" --wineserver "$(command -v wineserver)" --prefix "$WINEPREFIX" --x86
+            python3 tests/linux/desktop.py "$(command -v wine)" "$WINEPREFIX"
+            wineserver -w
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winbridge-linux
+          path: dist/WinBridge-linux.pyz*
+          if-no-files-found: error
+      - name: Check Windows Steam without signing in
+        if: github.ref_name == 'linux-preview' || github.event_name == 'workflow_dispatch'
+        timeout-minutes: 10
+        run: xvfb-run -a bash tests/linux/steam.sh
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: runtime
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: winbridge-linux
+      - name: Publish tested Linux launcher
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check WinBridge-linux.pyz.sha256
+          tag="linux-preview-${GITHUB_SHA:0:12}"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" WinBridge-linux.pyz WinBridge-linux.pyz.sha256 \
+            --target "$GITHUB_SHA" --prerelease --title "WinBridge for Linux (${GITHUB_SHA:0:12})" \
+            --notes 'x86-64 Linux preview. Requires Python 3.10+, Tk, and Linux Wine with x86 and x64 support. Run python3 WinBridge-linux.pyz to open the desktop. Steam games and GTA V gameplay remain unverified.'
