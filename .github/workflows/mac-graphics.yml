@@ -11,7 +11,7 @@ on:
         options: [bundled, dxmt]
         default: bundled
       preview:
-        description: macOS preview tag to test
+        description: Bundled renderer tag (DXMT uses matched 0.5.2 sources)
         required: true
         default: preview-9f85bb29e22e
 
@@ -100,7 +100,9 @@ jobs:
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-        run: gh release download preview-9f85bb29e22e --pattern wine-11.0-source.tar.gz
+        run: |
+          gh release download preview-9f85bb29e22e --pattern wine-11.0-source.tar.gz
+          echo '5e12ff5087ffb55b0319abc7edef48eae65e18134e39f743cab07a421b646a68  wine-11.0-source.tar.gz' | shasum -a 256 -c
       - name: Compile an isolated Wine driver with a DXMT interface
         run: |
           brew list --versions bison || brew install bison
@@ -112,7 +114,7 @@ jobs:
           retention-days: 1
 
   dxmt:
-    runs-on: macos-26
+    runs-on: macos-15
     needs: [compile, driver]
     timeout-minutes: 8
     steps:
@@ -130,6 +132,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/dxmt"
           gh release download preview-9f85bb29e22e --pattern 'WinBridge-arm64.zip*'
+          echo 'afa879f509cf122b09a5984e991cf6da5dd35e218fe49a341a6439842399acbf  WinBridge-arm64.zip' | shasum -a 256 -c
           shasum -a 256 -c WinBridge-arm64.zip.sha256
           ditto -x -k WinBridge-arm64.zip .
       - name: Test DXMT v0.81 readback and presentation
