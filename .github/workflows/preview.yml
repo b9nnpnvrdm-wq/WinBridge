@@ -23,7 +23,7 @@ jobs:
   wine:
     name: Provision Wine 11.0 for x86-64 macOS
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: read
@@ -40,8 +40,42 @@ jobs:
             dist/wine-11.0-source.tar.gz
             dist/freetype-2.15.0.tar.xz
           key: winbridge-wine-macos15-x64-${{ hashFiles('scripts/build-wine-macos.sh', 'scripts/audit-wine-runtime.py', 'scripts/patches/**', 'docs/bundled-wine.md') }}
-      - name: Build Wine if the matching runtime is not cached
+      - name: Restore the verified 0.5.2 engine if its build inputs still match
+        id: restore
         if: steps.wine-cache.outputs.cache-hit != 'true'
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=9f85bb29e22e86cf6d52889105fe01fbf7345d04
+          if ! git diff --quiet "$base" HEAD -- scripts/build-wine-macos.sh scripts/audit-wine-runtime.py scripts/patches docs/bundled-wine.md; then
+            echo "Engine inputs changed. Rebuilding from source."
+            exit 0
+          fi
+          work=$(mktemp -d)
+          mkdir -p dist
+          if ! gh release download preview-9f85bb29e22e --dir "$work" \
+            --pattern WinBridge-arm64.zip --pattern wine-11.0-source.tar.gz --pattern freetype-2.15.0.tar.xz; then
+            echo "Previous engine unavailable. Rebuilding from source."
+            exit 0
+          fi
+          (
+            cd "$work"
+            shasum -a 256 -c <<'HASHES'
+          afa879f509cf122b09a5984e991cf6da5dd35e218fe49a341a6439842399acbf  WinBridge-arm64.zip
+          5e12ff5087ffb55b0319abc7edef48eae65e18134e39f743cab07a421b646a68  wine-11.0-source.tar.gz
+          93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5  freetype-2.15.0.tar.xz
+          HASHES
+            ditto -x -k WinBridge-arm64.zip .
+          )
+          runtime="$work/WinBridge.app/Contents/SharedSupport/Wine"
+          "$runtime/bin/wine" --version | grep -Fx 'wine-11.0'
+          # package-macos.sh installs Mono from its own pinned archive.
+          tar -czf dist/WinBridge-Wine-runtime.tar.gz --exclude='share/wine/mono' -C "$runtime" bin lib share
+          cp "$work/wine-11.0-source.tar.gz" "$work/freetype-2.15.0.tar.xz" dist/
+          echo "restored=true" >> "$GITHUB_OUTPUT"
+      - name: Build Wine if the matching runtime is unavailable
+        if: steps.wine-cache.outputs.cache-hit != 'true' && steps.restore.outputs.restored != 'true'
         run: |
           brew list --versions bison || brew install bison
           ./scripts/build-wine-macos.sh
@@ -73,7 +107,7 @@ jobs:
 
   swift-tests:
     name: Test the Apple Silicon launcher and updater build
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
@@ -84,7 +118,7 @@ jobs:
 
   build:
     name: Build and test Apple Silicon app
-    runs-on: macos-26
+    runs-on: macos-15
     needs: [wine, swift-tests, fixtures]
     timeout-minutes: 15
     steps:
