@@ -22,6 +22,13 @@ The preview is ad hoc signed. Developer ID signing and Apple notarization
 are pending. See [macOS packaging and download publishing](docs/macos-preview.md)
 for the build and GitHub Pages setup.
 
+## Open the Linux preview
+
+Download `WinBridge-linux.pyz` from [Releases](https://github.com/b9nnpnvrdm-wq/WinBridge/releases)
+and run `python3 WinBridge-linux.pyz` on x86-64 Linux with Python 3.10+, Tk
+and Wine. The desktop runs Windows EXEs, installs Windows Steam and can send
+game requests to the client. [Setup, performance tests and limitations](docs/linux.md).
+
 ## Run the development diagnostics
 
 From the repository root on Linux or macOS with Python 3.10 or later:
@@ -78,6 +85,11 @@ graphics backend comparison, and frame-time analysis.
 
 [Compatibility roadmap review](docs/compatibility-roadmap-review.md) tracks what this preview implements and what still requires engine work.
 [Windows API interoperability](docs/windows-api-compatibility.md) covers the Windows and WinBridge behavior comparison, component licensing, and per-profile overrides.
+
+With Steam already open through WinBridge, enter a game App ID and use
+**Launch Game** to send the request to the open client. Fully exit Steam
+first if you changed rendering or Metal HUD settings. New built-in-engine
+setups use both sign-in rendering options by default.
 
 For Steam update errors, use **Quit Steam**, then **Repair Steam Environment**
 in the Steam tab before opening the client again. Repair runs the engine's

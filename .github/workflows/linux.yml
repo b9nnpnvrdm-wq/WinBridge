@@ -44,7 +44,7 @@ jobs:
           wine --version
       - name: Compile Windows fixtures
         run: |
-          x86_64-w64-mingw32-gcc-posix -Wall -Werror -O2 tests/linux/d3d11.c -ld3d11 -ldxguid -o dist/d3d11.exe
+          x86_64-w64-mingw32-gcc-posix -Wall -Werror -O2 tests/linux/d3d11.c -ld3d11 -ld3dcompiler -ldxguid -o dist/d3d11.exe
           x86_64-w64-mingw32-gcc-posix -O2 -nostdlib -Wl,-e,api_probe_entry tests/winapi/probe.c -lsecur32 -lbcrypt -lkernel32 -o dist/probe.exe
           x86_64-w64-mingw32-gcc-posix -O2 -nostdlib -Wl,-e,timer_probe_entry tests/winapi/timer.c -lkernel32 -o dist/timer.exe
           i686-w64-mingw32-gcc-posix -O2 -nostdlib -Wl,-e,_timer_probe_entry tests/winapi/timer.c -lkernel32 -o dist/timer32.exe

@@ -2,7 +2,6 @@
 
 import subprocess
 from pathlib import Path
-
 from typing import IO
 
 from .launch import start_windows, wait_for_exit

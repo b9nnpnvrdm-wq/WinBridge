@@ -8,9 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from winbridge.launch import initialized, start_windows
 from winbridge.pe import inspect_pe
 from winbridge.performance import frame_stats
-from winbridge.steam import run_steam
+from winbridge.steam import find_steam, run_steam
 from winbridge.wine import probe_wine
 
 
@@ -180,6 +181,86 @@ class FoundationTests(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(result.returncode, 19)
+
+    def test_run_cli_preserves_arguments_and_loader_working_directory(self):
+        program = self.fixture(pe_header(0x8664, 64))
+        prefix = self.root / "profiles" / "Example"
+        wine = self.launcher('printf "%s\\n" "$PWD" "$WINEPREFIX" "$@"\nexit 8\n')
+        arguments = ["--windowed", "with spaces", "$(exit 77)", "a;b"]
+        result = subprocess.run(
+            [sys.executable, "-m", "winbridge", "run", "--wine", str(wine),
+             "--prefix", str(prefix), str(program), *arguments],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 8, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            str(self.root.resolve()), str(prefix.resolve()), str(program.resolve()), *arguments,
+        ])
+        self.assertTrue(prefix.parent.is_dir())
+
+    def test_refuse_dll_arm_and_unrelated_prefix_before_wine(self):
+        prefix = self.root / "data"
+        marker = self.root / "ran"
+        wine = self.launcher(f'touch "{marker}"')
+        for header in [pe_header(0x8664, 64, 0x2002), pe_header(0xAA64, 64)]:
+            with self.assertRaises(ValueError):
+                start_windows(wine, prefix, self.fixture(header))
+        prefix.mkdir()
+        (prefix / "document").touch()
+        with self.assertRaisesRegex(ValueError, "empty"):
+            start_windows(wine, prefix, self.fixture(pe_header(0x014C, 32)))
+        self.assertFalse(marker.exists())
+
+    def test_warm_server_respects_prefix_and_already_running_status(self):
+        prefix = self.root / "Steam"
+        program = self.fixture(pe_header(0x8664, 64))
+        server = self.root / "server"
+        wine = self.launcher('[ "$WINESERVER" = "' + str(server) + '" ]')
+        def launch(status):
+            server.write_text('#!/bin/sh\nprintf "%s" "$1" > "$WINEPREFIX/timeout"\nexit ' + str(status))
+            server.chmod(0o700)
+            return start_windows(wine, prefix, program, wineserver=server).wait()
+        prefix.mkdir()
+        self.assertEqual(launch(0), 0)
+        self.assertFalse((prefix / "timeout").exists())
+        (prefix / "drive_c").mkdir()
+        (prefix / "system.reg").touch()
+        for code in (0, 2):
+            self.assertEqual(launch(code), 0)
+            self.assertEqual((prefix / "timeout").read_text(), "-p45")
+        with self.assertRaisesRegex(ValueError, "status 1"):
+            launch(1)
+
+    def test_bootstrapped_drive_requires_matching_mapping_before_registry_flush(self):
+        prefix = self.root / "Steam"
+        drive = prefix / "drive_c"
+        system = drive / "windows/system32"
+        system.mkdir(parents=True)
+        (system / "ntdll.dll").touch()
+        mapping = prefix / "dosdevices/c:"
+        mapping.parent.mkdir()
+        mapping.symlink_to(self.root)
+        self.assertFalse(initialized(prefix))
+        mapping.unlink()
+        mapping.symlink_to("../drive_c")
+        self.assertTrue(initialized(prefix))
+
+    def test_steam_install_and_browser_options_are_scoped(self):
+        prefix = self.root / "Steam"
+        program = self.fixture(pe_header(0x014C, 32))
+        output = self.root / "arguments"
+        wine = self.launcher(f'shift\nprintf "%s " "$@" > "{output}"')
+        self.assertEqual(run_steam(wine, prefix, program, installing=True,
+                                   silent_install=True, software_rendering=True), 0)
+        self.assertEqual(output.read_text().strip(), "/S")
+        client = prefix / "drive_c/Program Files (x86)/Steam/Steam.exe"
+        client.parent.mkdir(parents=True)
+        client.write_bytes(program.read_bytes())
+        (prefix / "system.reg").touch()
+        self.assertEqual(find_steam(prefix), client)
+        self.assertEqual(run_steam(wine, prefix, client, software_rendering=True, app_id="271590"), 0)
+        self.assertEqual(output.read_text().strip(),
+                         "-cef-disable-gpu -cef-disable-gpu-compositing -applaunch 271590")
 
     def test_frame_stats_reports_tail_latency_and_frame_budget(self):
         capture = self.root / "capture.csv"

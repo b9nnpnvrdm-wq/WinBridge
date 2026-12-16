@@ -30,7 +30,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
-          x86_64-w64-mingw32-gcc-posix -Wall -Werror -O2 tests/linux/d3d11.c -ld3d11 -ldxguid -o d3d11.exe
+          x86_64-w64-mingw32-gcc-posix -Wall -Werror -O2 tests/linux/d3d11.c -ld3d11 -ld3dcompiler -ldxguid -o d3d11.exe
       - uses: actions/upload-artifact@v7
         with:
           name: graphics
@@ -89,7 +89,9 @@ jobs:
   driver:
     if: github.event_name == 'push' || inputs.renderer == 'dxmt'
     runs-on: macos-15-intel
-    timeout-minutes: 10
+    timeout-minutes: 12
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
     steps:
       - uses: actions/checkout@v6
         with:
