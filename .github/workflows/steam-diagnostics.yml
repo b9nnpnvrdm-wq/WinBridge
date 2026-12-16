@@ -26,7 +26,7 @@ permissions:
 jobs:
   steam-bootstrap:
     name: Run Steam without signing in
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 12
     defaults:
       run:
@@ -196,9 +196,9 @@ jobs:
                         rect.width >= 180, rect.height >= 120 else { return nil }
                   return (id, rect, window[kCGWindowName as String] as? String ?? "unknown title")
               }
-              guard let window = candidates.max(by: { $0.1.width * $0.1.height < $1.1.width * $1.1.height }) else {
-                  print("No on-screen Steam window detected on this runner.")
-                  exit(0)
+              guard let window = candidates.first(where: { $0.2 == "Sign in to Steam" }) else {
+                  print("No visible Steam sign-in window detected on this runner.")
+                  exit(1)
               }
               print("On-screen Steam window \(window.2) at \(Int(window.1.width)) by \(Int(window.1.height)).")
               let url = FileManager.default.temporaryDirectory
@@ -212,15 +212,18 @@ jobs:
               guard capture.terminationStatus == 0, let bytes = try? Data(contentsOf: url),
                     let image = NSBitmapImageRep(data: bytes) else {
                   print("Steam window pixels could not be read on this runner.")
-                  exit(0)
+                  exit(1)
               }
               var sampled = 0
               var nearBlack = 0
+              var shades = Set<Int>()
               for y in stride(from: image.pixelsHigh / 5, to: image.pixelsHigh * 4 / 5, by: 12) {
                   for x in stride(from: image.pixelsWide / 10, to: image.pixelsWide * 9 / 10, by: 12) {
                       guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
                       sampled += 1
-                      if max(color.redComponent, color.greenComponent, color.blueComponent) < 0.035 {
+                      let brightness = max(color.redComponent, color.greenComponent, color.blueComponent)
+                      shades.insert(Int(brightness * 255))
+                      if brightness < 0.035 {
                           nearBlack += 1
                       }
                   }
@@ -228,7 +231,12 @@ jobs:
               if sampled > 0 {
                   print("Steam window near-black interior samples: \(nearBlack)/\(sampled)")
               }
-            ' || echo 'The optional Steam window probe was unavailable.'
+              print("Distinct sampled brightness levels", shades.count)
+              guard sampled >= 100, nearBlack * 10 < sampled * 9, shades.count >= 8 else {
+                  print("Steam login interior appears empty or near-black.")
+                  exit(1)
+              }
+            '
           else
             echo "::error::Steam processes exited after bootstrap"
             exit 1
