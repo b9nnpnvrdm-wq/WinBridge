@@ -3,9 +3,13 @@ name: Direct3D 11 on Apple Silicon
 on:
   push:
     branches: [linux-preview]
-    paths: ['.github/workflows/mac-graphics.yml']
+    paths: ['.github/workflows/mac-graphics.yml', 'experiments/dxmt/**']
   workflow_dispatch:
     inputs:
+      renderer:
+        type: choice
+        options: [bundled, dxmt]
+        default: bundled
       preview:
         description: macOS preview tag to test
         required: true
@@ -33,6 +37,7 @@ jobs:
           path: d3d11.exe
 
   graphics:
+    if: github.event_name == 'workflow_dispatch' && inputs.renderer == 'bundled'
     runs-on: macos-26
     needs: compile
     timeout-minutes: 8
@@ -80,3 +85,52 @@ jobs:
           tail -60 result.log
           test "$status" = 0
           grep -F 'D3D11_OK' result.log
+
+  driver:
+    if: github.event_name == 'push' || inputs.renderer == 'dxmt'
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Obtain WinBridge 0.5.2 patched engine source
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download preview-9f85bb29e22e --pattern wine-11.0-source.tar.gz
+      - name: Compile an isolated Wine driver with a DXMT interface
+        run: |
+          brew list --versions bison || brew install bison
+          bash experiments/dxmt/driver.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: test-driver
+          path: winemac.so
+          retention-days: 1
+
+  dxmt:
+    runs-on: macos-26
+    needs: [compile, driver]
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/dxmt
+          merge-multiple: true
+      - name: Extract a disposable copy of the matching preview
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dxmt"
+          gh release download preview-9f85bb29e22e --pattern 'WinBridge-arm64.zip*'
+          shasum -a 256 -c WinBridge-arm64.zip.sha256
+          ditto -x -k WinBridge-arm64.zip .
+      - name: Test DXMT v0.81 readback and presentation
+        run: |
+          cd "$RUNNER_TEMP/dxmt"
+          bash "$GITHUB_WORKSPACE/experiments/dxmt/test.sh"
