@@ -1,0 +1,67 @@
+name: Direct3D 11 on Apple Silicon
+
+on:
+  push:
+    branches: [linux-preview]
+    paths: ['.github/workflows/mac-graphics.yml']
+  workflow_dispatch:
+    inputs:
+      preview:
+        description: macOS preview tag to test
+        required: true
+        default: preview-9f85bb29e22e
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Cross-compile the same Windows graphics probe as Linux
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+          x86_64-w64-mingw32-gcc-posix -Wall -Werror -O2 tests/linux/d3d11.c -ld3d11 -ldxguid -o d3d11.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: graphics
+          path: d3d11.exe
+
+  graphics:
+    runs-on: macos-26
+    needs: compile
+    timeout-minutes: 8
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: graphics
+      - name: Get the published Wine runtime
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW: ${{ inputs.preview || 'preview-9f85bb29e22e' }}
+        run: |
+          [[ "$PREVIEW" =~ ^preview-[a-f0-9]{12}$ ]]
+          echo "Testing $PREVIEW"
+          gh release download "$PREVIEW" --pattern 'WinBridge-arm64.zip*'
+          shasum -a 256 -c WinBridge-arm64.zip.sha256
+          ditto -x -k WinBridge-arm64.zip .
+      - name: Test back-buffer color readback and presentation
+        shell: bash
+        run: |
+          runtime="$PWD/WinBridge.app/Contents/SharedSupport/Wine/bin"
+          export WINEPREFIX="$RUNNER_TEMP/graphics"
+          export WINEDLLOVERRIDES='mscoree,mshtml='
+          export WINEDEBUG='fixme-all,warn+d3d'
+          trap '"$runtime/wineserver" -k || true' EXIT
+          status=0
+          "$runtime/wine" "$PWD/d3d11.exe" >result.log 2>&1 || status=$?
+          tail -60 result.log
+          test "$status" = 0
+          grep -F 'D3D11_OK' result.log
