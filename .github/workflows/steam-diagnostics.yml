@@ -118,11 +118,12 @@ jobs:
             *) echo 'Unknown Steam interface mode' >&2; exit 1 ;;
           esac
           printf 'Testing the Steam interface with %s\n' "${render_flags[*]}"
-          WINEDEBUG="$WINEDEBUG,+seh,+loaddll,trace+winbridge" \
+          WINEDEBUG="$WINEDEBUG,+pid,+seh,+loaddll,trace+winbridge" \
             "$runtime/wine" "$client" "${render_flags[@]}" >steam.log 2>&1 &
           # A fresh install can apply both the bootstrap and the 64-bit client
           # update before it starts the process that draws the sign-in window.
           helper_started=false
+          reopened=false
           for attempt in {1..54}; do
             if pgrep -fi 'steamwebhelper\.exe' >/dev/null; then
               helper_started=true
@@ -130,6 +131,19 @@ jobs:
               # creates the sign-in window. Give it time to get to the UI.
               sleep 55
               break
+            fi
+            # Only reopen after the updater logged completion and no client
+            # remains. Never interrupt installation or bypass verification.
+            if [[ "$reopened" == false && "$attempt" -ge 20 ]] &&
+               grep -qF 'Update complete, launching Steam' "$(dirname "$client")/logs/bootstrap_log.txt" 2>/dev/null &&
+               ! pgrep -fi 'steam(webhelper)?\.exe' >/dev/null; then
+              sleep 8
+              if ! pgrep -fi 'steam(webhelper)?\.exe' >/dev/null; then
+                echo 'Updater exited without a client. Reopening the updated Steam once.'
+                reopened=true
+                WINEDEBUG="$WINEDEBUG,+pid,+seh,+loaddll,trace+winbridge" \
+                  "$runtime/wine" "$client" "${render_flags[@]}" >>steam.log 2>&1 &
+              fi
             fi
             sleep 4
           done
@@ -147,9 +161,14 @@ jobs:
             printf 'Browser GPU initialization shutdowns: %s\n' "$failures"
           fi
 
-          if grep -Eqi 'unable to find a valid console font|unhandled division by zero' steam.log; then
-            echo "::error::Wine hit the font or debugger crash during Steam startup"
-            exit 1
+          # Keep the window check independent of failures in background processes.
+          # A visible login and a process crash can both occur in one test.
+          crash=false
+          if grep -Ei 'unable to find a valid console font|unhandled division by zero|unhandled page fault' steam.log; then
+            crash=true
+            echo "::group::Faulting process and DLL context"
+            grep -E 'Starting debugger|[Uu]nhandled|:trace:loaddll:.*[.]exe" at|:trace:seh:dispatch_exception code=c0000094' steam.log | tail -60 || true
+            echo "::endgroup::"
           fi
           if [[ "$helper_started" != true ]]; then
             fault=$(grep -m1 -E 'Unhandled page fault|Unhandled exception' steam.log || true)
@@ -239,5 +258,9 @@ jobs:
             '
           else
             echo "::error::Steam processes exited after bootstrap"
+            exit 1
+          fi
+          if [[ "$crash" == true ]]; then
+            echo "::error::Steam drew its sign-in window but Wine reported a process failure. Inspect the fault context above."
             exit 1
           fi
