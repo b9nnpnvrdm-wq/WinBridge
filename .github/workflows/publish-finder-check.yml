@@ -1,0 +1,44 @@
+name: Publish Finder test build
+on:
+  push:
+    branches: [finder-check]
+    paths: ['.github/workflows/publish-finder-check.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: arm64-cross-build
+          run-id: 49858151539
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Check the tested package and publish a separate test release
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$(gh run view 49858151539 --json conclusion --jq .conclusion)" = success
+          sha256sum --check WinBridge-arm64.zip.sha256
+          echo '5e12ff5087ffb55b0319abc7edef48eae65e18134e39f743cab07a421b646a68  wine-11.0-source.tar.gz' | sha256sum -c
+          echo '93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5  freetype-2.15.0.tar.xz' | sha256sum -c
+          mono_source=wine-mono-10.4.1-src.tar.xz
+          curl -fsSL --retry 3 "https://github.com/wine-mono/wine-mono/releases/download/wine-mono-10.4.1/$mono_source" -o "$mono_source"
+          echo "128e335396689e466dff5e1aa0770a714dbe3d16397fc4ddbb8a80999c67323b  $mono_source" | sha256sum -c
+          cat > notes <<'NOTES'
+          Apple Silicon test build for macOS 14+ with Rosetta. Ad hoc signed. Developer ID and notarization pending.
+
+          Fully exit Windows Steam first. Replace WinBridge.app and choose the built-in engine. In the Steam tab use **Find Installed Steam** then **Open Steam for Sign-In**. Finder and Windows Apps now route installed Steam.exe files to the Steam tab in the existing environment.
+
+          Xcode built and signature-checked this arm64 ZIP on Intel macOS. [Finder and Windows Steam checks](https://github.com/b9nnpnvrdm-wq/WinBridge/actions/runs/49858151539) passed on Intel using a native test copy of the launcher. The updated arm64 launcher has not been run on Apple Silicon. Account sign-in and gameplay are unverified. Source revision 91d60e7d8ec82a182cc3a86c1eca429d20b71002.
+          NOTES
+          gh release create finder-preview-0.5.4 WinBridge-arm64.zip WinBridge-arm64.zip.sha256 \
+            wine-11.0-source.tar.gz freetype-2.15.0.tar.xz "$mono_source" \
+            --prerelease --target "$GITHUB_SHA" --title "WinBridge 0.5.4 — Steam Finder test build" --notes-file notes

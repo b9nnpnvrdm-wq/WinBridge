@@ -2,6 +2,7 @@ name: Check Finder delivery on Intel macOS
 on:
   push:
     branches: [finder-check]
+    paths-ignore: [".github/workflows/publish-finder-check.yml"]
 permissions:
   contents: read
   actions: read
